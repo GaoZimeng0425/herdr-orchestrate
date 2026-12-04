@@ -11,11 +11,10 @@ CONTEXT     相关文件、PR 的指针；依赖的上游任务结果原文贴�
 ACCEPTANCE  可检查的验收标准，一行一条
 VERIFY      要跑的命令；已知的坑；非零退出算失败还是本身就是要交的结果
 TIMEBOX     大致时限；到点交部分结果并停下
-FORBIDDEN   本任务特有的禁止事项（通用禁令已在模板里）
-SKILLS      开工前要完整读的 SKILL.md 绝对路径，一行一个
-REPORT      结果文件路径：<repo>/.orch/<run>/results/<task>.json；协调者地址：<$HC_TERMINAL_ID>
-STANDING    standing.md 全文
+FORBIDDEN   本任务特有的禁止事项（通用禁令已在角色守则里）
 ```
+
+SKILLS、结果文件位置、协调者地址、standing.md 全文由 `orch spawn` 自动附上，brief 里不写。本任务额外要读的 skill 用 `--skill <名>` 加。
 
 - **哪一栏填不出来，就不准起这个 worker**：说明这件活还没想清楚，先补清楚或拆小。
 - 按任务大小调整：一条命令的小活，压成一段话即可，但 GOAL、SCOPE、VERIFY、REPORT 不能少。
@@ -24,12 +23,12 @@ STANDING    standing.md 全文
 
 ## 评审 brief
 
-reviewer 的 SCOPE 是一个 detached worktree，检出在被评审分支的 head SHA 上（`git worktree add --detach <dir> <sha>`），改了也不影响原分支。
+reviewer 由 `orch spawn ... reviewer --sha <head_sha>` 起在一个 detached worktree 里，检出在被评审的 commit 上，改了也不影响原分支。
 CONTEXT 写清：被评审的分支和 SHA、原任务的 brief 路径、实现者的结果文件路径。
 
 ## standing.md（常驻指令）
 
 编号清单，一行一条约束：落地方式、谁能合并、禁止的路径、验证门槛、升级规则……
-每次起 worker、每次给 worker 发追加消息都附全文。
+`orch spawn` 每次起 worker 都自动附全文；你用 `hc send` 给 worker 发追加消息时，自己附上。
 发现自己第二次说同一句话时，先把它追加进 standing.md 再行动。
 要全局暂停时，在最上面加一行 `STOP: <原因>`（见 failure.md）。

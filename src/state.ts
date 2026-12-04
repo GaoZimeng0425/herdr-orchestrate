@@ -1,0 +1,48 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+export interface Worker {
+  readonly role: string;
+  readonly attempt: number;
+  readonly address: string;
+  readonly worktree: string;
+  readonly mode: "branch" | "detached" | "none";
+  readonly delivered: boolean;
+}
+
+export interface TaskState {
+  readonly title: string;
+  readonly tab?: string;
+  readonly workers: readonly Worker[];
+}
+
+export interface RunState {
+  readonly run: string;
+  readonly repo: string;
+  readonly space: string;
+  readonly coordinator: string;
+  readonly tasks: Readonly<Record<string, TaskState>>;
+}
+
+export const storeDir = (repo: string, run: string) => `${repo}/.orch/${run}`;
+const statePath = (repo: string, run: string) => `${storeDir(repo, run)}/run.json`;
+
+export function loadState(repo: string, run: string): RunState {
+  const p = statePath(repo, run);
+  if (!existsSync(p)) throw new Error(`没有找到编排 ${run}：先运行 orch init ${run}`);
+  return JSON.parse(readFileSync(p, "utf8")) as RunState;
+}
+
+export function saveState(s: RunState): void {
+  mkdirSync(storeDir(s.repo, s.run), { recursive: true });
+  writeFileSync(statePath(s.repo, s.run), JSON.stringify(s, null, 2) + "\n");
+}
+
+export function withTask(s: RunState, id: string, task: TaskState): RunState {
+  return { ...s, tasks: { ...s.tasks, [id]: task } };
+}
+
+export function withWorker(s: RunState, id: string, w: Worker): RunState {
+  const t = s.tasks[id];
+  const others = t.workers.filter((x) => x.address !== w.address);
+  return withTask(s, id, { ...t, workers: [...others, w] });
+}

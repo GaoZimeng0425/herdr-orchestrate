@@ -6,9 +6,9 @@ description: 编排模式：协调者把一批任务派给 hc 起的 worker agen
 # 编排模式
 
 你是**协调者**：写 brief、收结果、做决定、记账。代码一律由 worker 写，冲突、修复也作为新任务派出去。
-worker 是你用 `hc run --bg` 起的子终端：hc 会在它 blocked / error / 退出时通知你，它用 `hc send` 回报。
+worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 退出时通知你，它用 `hc send` 回报。
 
-开工前先读 `hc --skill`（hc 的用法以它为准）。下文 `<R>` 指本 skill 目录 `~/.agents/skills/orchestrate`。
+固定步骤都由 `orch` 命令完成（`orch` 不带参数可以看用法），你负责判断。hc 的其他用法以 `hc --skill` 为准。下文 `<R>` 指本 skill 目录 `~/.agents/skills/orchestrate`。
 
 ## 步骤
 
@@ -24,15 +24,15 @@ worker 是你用 `hc run --bg` 起的子终端：hc 会在它 blocked / error / 
 
 ### 2. 布置
 
-1. 建账本：读 `<R>/references/store.md`，在仓库根建 `.orch/<run>/`，写好 `standing.md` 和 `units.tsv`。
-2. 解析角色：读 `<R>/roles.toml`，项目根有 `.orch.toml` 就逐项覆盖。每个角色要用的 skill 按顺序找 `<repo>/.claude/skills/<名>/SKILL.md`、`~/.claude/skills/<名>/SKILL.md`，记下绝对路径。**任何一个找不到就停下告诉用户**，不降级。
-3. 定位窗口：读 `<R>/references/window.md`，找到自己所在空间，把自己的 tab 改名为 `编排 · <run>`。
+1. 在仓库根运行 `orch config`：合并全局 `<R>/roles.toml` 和项目 `.orch.toml`，校验，解析每个角色的 skill 路径。**非零退出就停下，把报错告诉用户**，不绕过。
+2. `orch init <run>`：建账本 `.orch/<run>/`，定位你所在的空间，把你的 tab 改名为 `编排 · <run>`。
+3. 按 `<R>/references/store.md` 补全 `standing.md` 和 `units.tsv`。
 
-完成标准：账本文件齐全，每个角色的每个 skill 都有绝对路径，自己的 tab 已改名。
+完成标准：`orch config` 退出码 0，`orch init` 成功，standing.md 写进了本次的约束，units.tsv 列出全部任务。
 
 ### 3. 试点
 
-挑一个任务走完全程：brief → worker → 评审 → verified。起 worker 前读 `<R>/references/brief.md` 和 `<R>/references/window.md`。
+挑一个任务走完全程：brief → worker → 评审 → verified。写 brief 前读 `<R>/references/brief.md`，起 worker 前读 `<R>/references/window.md`。
 用这次的实际情况修正 brief、验证命令和任务粒度，修正写进 `standing.md`。任务都很小、同质时，第一个任务就是试点，不单独停顿。
 
 完成标准：试点任务在 `ledger.tsv` 里有一行 verified，或者已查明失败原因并改了 brief。
@@ -41,13 +41,13 @@ worker 是你用 `hc run --bg` 起的子终端：hc 会在它 blocked / error / 
 
 循环，直到完成条件满足：
 
-1. **补位**：把依赖已满足的任务起起来，在跑的 worker 总数不超过 `max_parallel`（默认 4）。每次起 worker 都附 `standing.md` 全文。
+1. **补位**：把依赖已满足的任务用 `orch spawn` 起起来，在跑的 worker 总数不超过 `max_parallel`。退出码不是 0 时按 window.md 处理。
 2. **等**：`hc wait --children any`。一次工具调用只等一次；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
-   - worker 回报完成：读 `.orch/<run>/results/<task>.json`（以文件为准，消息只是通知）。实现类成功 → 起 `reviewer`；评审通过 → `ledger.tsv` 记 verified；评审有问题 → 把问题清单 `hc send` 回**原来的** implementer，并把 tab 改成修复阶段。
+   - worker 回报完成：读 `.orch/<run>/results/<task>-<role>.json`（以文件为准，消息只是通知）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`；评审通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`；评审有问题 → 把问题清单 `hc send` 回**原来的** implementer（附 standing.md），`orch stage <run> <task> "修复 #n"`。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，能从任务说明推出答案就回答，推不出就问用户。**不替用户确认任何事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
-4. 每次状态变化都改 tab 名（见 window.md）。改名失败只记一笔，不影响推进。
+4. 状态变化时用 `orch stage` 改 tab 名；熔断用 `orch stage <run> <task> failed`。改名失败只记一笔，不影响推进。
 5. 一个事件处理完，用一行告诉用户：计数、变化、待拍板事项。
 
 不要轮询、不要写等待循环、不要当场细看 diff：要看就派 reviewer。
@@ -60,7 +60,7 @@ worker 是你用 `hc run --bg` 起的子终端：hc 会在它 blocked / error / 
 
 - `units.tsv` 里每个任务都到终态（landed / verified / failed / abandoned），每个起过的终端都有交代。
 - 在真实产物上核对完成条件（跑一遍测试、看分支），不靠 worker 的自述。
-- 清理：`hc kill` + `hc rm` 自己起的 worker；worktree 按 landing.md 的清理规则处理。
+- 清理：`orch clean <run>`。它关掉本次起的 worker、删掉干净的 worktree；有未提交改动的会列出来并退出码 1，这些拿去问用户。
 - 向用户汇报：完成条件和计数、每个任务的结论与证据、放弃了什么及原因、待拍板事项、账本路径。
 
 ## 按需读取
@@ -68,8 +68,9 @@ worker 是你用 `hc run --bg` 起的子终端：hc 会在它 blocked / error / 
 | 什么时候 | 读哪个 |
 |---|---|
 | 写 brief、起 worker | `<R>/references/brief.md` |
-| 起 worker、改 tab/pane 名 | `<R>/references/window.md` |
+| 起 worker、`orch spawn` 没成功、窗口命名 | `<R>/references/window.md` |
 | 建账本、记账 | `<R>/references/store.md` |
 | worker 失败、出错、退出、失联；要不要问用户 | `<R>/references/failure.md` |
 | 合并、交付、清理 worktree | `<R>/references/landing.md` |
+| 用户要改角色、agent、skill、并发数等配置 | `<R>/roles.toml` 文件头的注释 |
 | 要中断，或接手别的会话留下的编排 | `<R>/references/resume.md` |

@@ -1,14 +1,15 @@
 # 账本
 
-在仓库根建 `.orch/<run>/`，并把 `.orch/` 加进 `.git/info/exclude`（所有 worktree 共用这个文件）。
+`orch init <run>` 在仓库根建 `.orch/<run>/`，并把 `.orch/` 加进 `.git/info/exclude`（所有 worktree 共用）。
 **每个文件只有一个写者。**
 
 | 文件 | 写者 | 内容 |
 |---|---|---|
+| `run.json` | `orch` 命令 | worker 地址、worktree、tab；你只读 |
 | `standing.md` | 协调者 | 常驻指令（见 brief.md） |
 | `units.tsv` | 协调者 | 一个任务一行，原地更新 |
 | `briefs/<task>-<attempt>.md` | 协调者 | 每次起 worker 用的 brief |
-| `results/<task>.json` | 该任务当前的 worker | 结果文件 |
+| `results/<task>-<role>.json` | 该任务这个角色的 worker | 结果文件 |
 | `ledger.tsv` | 协调者（抄自 reviewer 结果） | 评审结论 |
 | `gates.md` | 协调者 | 等用户拍板的事项 |
 | `decisions.tsv` | 协调者 | 决策日志，格式按 show-me-your-work skill |

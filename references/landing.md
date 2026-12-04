@@ -13,13 +13,10 @@
 - 一次合一个，每合一个重新确认下一个的状态。
 - 合并失败或状态看不清就停下报告，不硬来。
 
-## 清理 worktree
+## 清理
 
-收尾时对每个编排建的 worktree：
+`orch clean <run>`（可先加 `--dry-run` 看会做什么）：
 
-1. `git -C <worktree> status --porcelain` 有输出 = 有未提交改动：**停下问用户**，展示改了什么。
-2. 确认没有别的终端在用它：`hc ls` 里看有没有 cwd 在这个目录的、不是你起的终端。
-3. 干净且没人用：`git worktree remove <worktree>`。分支保留，提交不会丢。
-4. 最后 `git worktree prune`。
-
-评审用的 detached worktree 没有分支，确认干净后直接删。
+- 关掉本次编排起的所有 worker 终端。
+- worktree 干净的删掉，分支保留，提交不会丢。
+- 有未提交改动的（包括未跟踪文件，比如测试生成的 `__pycache__`）不删，列在 `kept` 里并退出码 1：把改动内容拿去**问用户**，用户定了再处理。

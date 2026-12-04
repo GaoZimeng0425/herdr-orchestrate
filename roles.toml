@@ -1,31 +1,44 @@
-# 角色 → hc 模板、skill、启动方式。项目根的 .orch.toml 可逐项覆盖（同样的表结构）：
-# 同名的键整体替换，列表也是整个替换、不追加；没写的键沿用这里的值。
-# skill 填名字，协调者按「项目 .claude/skills → 全局 ~/.claude/skills」找 SKILL.md。
+# 角色配置。项目根的 .orch.toml 可逐项覆盖（同样的表结构）：
+# 同名的键整体替换，列表也是整个替换、不追加；没写的键沿用这里的值。拼错的键会报错。
+# 改完运行 orch config 校验，并查看每个角色最终用的命令和 skill 路径。
+#
+# 角色的键：
+#   rules            守则文件名，对应 roles/<rules>.md
+#   skills           必读 skill，按「项目 .claude/skills → 全局 ~/.claude/skills」查找，找不到就报错
+#   optional_skills  可选 skill，协调者按需用 orch spawn --skill 加上
+#   command          启动 worker 的命令（不写就用 defaults.command），换 agent 改这里
+#   worktree         branch：在任务分支上建 worktree；detached：检出到 --sha 的独立 worktree；none：直接在仓库根目录
 
 [defaults]
 max_parallel = 4
-max_attempts = 3        # 同一任务连续失败几次就熔断
-landing = "stack"       # stack：用户合并；full：评审通过后由协调者合并（需用户授权）
-worktree_dir = "../{repo}-{task}"
+max_attempts = 3                           # 同一任务连续失败几次就熔断
+landing = "stack"                          # stack：用户合并；full：评审通过后由协调者合并（需用户授权）
+worktree_dir = "../{repo}-{task}"          # 占位符：{repo} {task} {run} {role}
 branch = "orch/{run}/{task}"
+command = "claude-login --effort high"
 
 [implementer]
-template = "orch-implementer"
+rules = "implementer"
 skills = ["ub-mode"]
 optional_skills = ["architect", "typescript-best-practices"]
+worktree = "branch"
 
 [fixer]
-template = "orch-fixer"
+rules = "fixer"
 skills = ["ub-mode", "regression-test"]
+worktree = "branch"
 
 [reviewer]
-template = "orch-reviewer"
+rules = "reviewer"
 skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-behavior-not-implementation", "principle-prove-it-works"]
+command = "opencode --standalone --auto"
+worktree = "detached"
 
 [explorer]
-template = "orch-explorer"
+rules = "explorer"
 skills = ["how", "why"]
 optional_skills = ["explain"]
+worktree = "none"
 
 [coordinator]
 skills = ["show-me-your-work"]

@@ -1,0 +1,132 @@
+export type Landing = "stack" | "full";
+export type WorktreeMode = "branch" | "detached" | "none";
+
+export interface Defaults {
+  readonly max_parallel: number;
+  readonly max_attempts: number;
+  readonly landing: Landing;
+  readonly worktree_dir: string;
+  readonly branch: string;
+  readonly command: string;
+}
+
+export interface Role {
+  readonly rules: string;
+  readonly skills: readonly string[];
+  readonly optional_skills: readonly string[];
+  readonly command?: string;
+  readonly worktree: WorktreeMode;
+}
+
+export interface Config {
+  readonly defaults: Defaults;
+  readonly roles: Readonly<Record<string, Role>>;
+  readonly coordinator: { readonly skills: readonly string[]; readonly optional_skills: readonly string[] };
+}
+
+type Table = Record<string, unknown>;
+
+const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command"];
+const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree"];
+const COORDINATOR_KEYS = ["skills", "optional_skills"];
+
+function asTable(value: unknown, where: string): Table {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`配置错误：[${where}] 必须是一个表`);
+  }
+  return value as Table;
+}
+
+function checkKeys(table: Table, allowed: readonly string[], where: string): void {
+  const unknown = Object.keys(table).filter((k) => !allowed.includes(k));
+  if (unknown.length > 0) {
+    throw new Error(`配置错误：未知的键 ${unknown.map((k) => `${where}.${k}`).join(", ")}（允许：${allowed.join(", ")}）`);
+  }
+}
+
+function mergeSections(base: Table, over: Table): Table {
+  const names = [...new Set([...Object.keys(base), ...Object.keys(over)])];
+  return Object.fromEntries(
+    names.map((name) => [name, { ...asTable(base[name] ?? {}, name), ...asTable(over[name] ?? {}, name) }]),
+  );
+}
+
+function str(table: Table, key: string, where: string): string {
+  const v = table[key];
+  if (typeof v !== "string" || v.length === 0) throw new Error(`配置错误：${where}.${key} 必须是非空字符串`);
+  return v;
+}
+
+function int(table: Table, key: string, where: string): number {
+  const v = table[key];
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new Error(`配置错误：${where}.${key} 必须是正整数`);
+  return v;
+}
+
+function strList(table: Table, key: string, where: string): readonly string[] {
+  const v = table[key] ?? [];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) {
+    throw new Error(`配置错误：${where}.${key} 必须是字符串列表`);
+  }
+  return v as string[];
+}
+
+function oneOf<T extends string>(table: Table, key: string, where: string, allowed: readonly T[]): T {
+  const v = table[key];
+  if (!allowed.includes(v as T)) throw new Error(`配置错误：${where}.${key} 只能是 ${allowed.join(" / ")}，现在是 ${JSON.stringify(v)}`);
+  return v as T;
+}
+
+function parseDefaults(t: Table): Defaults {
+  checkKeys(t, DEFAULT_KEYS, "defaults");
+  return {
+    max_parallel: int(t, "max_parallel", "defaults"),
+    max_attempts: int(t, "max_attempts", "defaults"),
+    landing: oneOf(t, "landing", "defaults", ["stack", "full"] as const),
+    worktree_dir: str(t, "worktree_dir", "defaults"),
+    branch: str(t, "branch", "defaults"),
+    command: str(t, "command", "defaults"),
+  };
+}
+
+function parseRole(t: Table, name: string): Role {
+  checkKeys(t, ROLE_KEYS, name);
+  return {
+    rules: str(t, "rules", name),
+    skills: strList(t, "skills", name),
+    optional_skills: strList(t, "optional_skills", name),
+    command: t.command === undefined ? undefined : str(t, "command", name),
+    worktree: t.worktree === undefined ? "branch" : oneOf(t, "worktree", name, ["branch", "detached", "none"] as const),
+  };
+}
+
+export function parseConfig(globalText: string, projectText: string | null): Config {
+  const merged = mergeSections(Bun.TOML.parse(globalText) as Table, projectText ? (Bun.TOML.parse(projectText) as Table) : {});
+  const { defaults = {}, coordinator = {}, ...roleTables } = merged;
+  const coord = asTable(coordinator, "coordinator");
+  checkKeys(coord, COORDINATOR_KEYS, "coordinator");
+  return {
+    defaults: parseDefaults(asTable(defaults, "defaults")),
+    roles: Object.fromEntries(Object.entries(roleTables).map(([name, t]) => [name, parseRole(asTable(t, name), name)])),
+    coordinator: { skills: strList(coord, "skills", "coordinator"), optional_skills: strList(coord, "optional_skills", "coordinator") },
+  };
+}
+
+export function resolveRole(cfg: Config, name: string): Role & { readonly command: string } {
+  const role = cfg.roles[name];
+  if (!role) throw new Error(`未知角色 ${name}（已配置：${Object.keys(cfg.roles).join(", ")}）`);
+  return { ...role, command: role.command ?? cfg.defaults.command };
+}
+
+export function resolveSkills(
+  names: readonly string[],
+  repo: string,
+  home: string,
+  exists: (path: string) => boolean,
+): { readonly paths: readonly string[]; readonly missing: readonly string[] } {
+  const found = names.map((n) => [`${repo}/.claude/skills/${n}/SKILL.md`, `${home}/.claude/skills/${n}/SKILL.md`].find(exists));
+  return {
+    paths: found.filter((p): p is string => p !== undefined),
+    missing: names.filter((_, i) => found[i] === undefined),
+  };
+}
