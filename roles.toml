@@ -1,4 +1,5 @@
-# 角色 → hc 模板、skill、启动方式。项目根的 .orch.toml 可逐项覆盖（同样的表结构）。
+# 角色 → hc 模板、skill、启动方式。项目根的 .orch.toml 可逐项覆盖（同样的表结构）：
+# 同名的键整体替换，列表也是整个替换、不追加；没写的键沿用这里的值。
 # skill 填名字，协调者按「项目 .claude/skills → 全局 ~/.claude/skills」找 SKILL.md。
 
 [defaults]
