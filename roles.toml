@@ -1,0 +1,31 @@
+# 角色 → hc 模板、skill、启动方式。项目根的 .orch.toml 可逐项覆盖（同样的表结构）。
+# skill 填名字，协调者按「项目 .claude/skills → 全局 ~/.claude/skills」找 SKILL.md。
+
+[defaults]
+max_parallel = 4
+max_attempts = 3        # 同一任务连续失败几次就熔断
+landing = "stack"       # stack：用户合并；full：评审通过后由协调者合并（需用户授权）
+worktree_dir = "../{repo}-{task}"
+branch = "orch/{run}/{task}"
+
+[implementer]
+template = "orch-implementer"
+skills = ["ub-mode"]
+optional_skills = ["architect", "typescript-best-practices"]
+
+[fixer]
+template = "orch-fixer"
+skills = ["ub-mode", "regression-test"]
+
+[reviewer]
+template = "orch-reviewer"
+skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-behavior-not-implementation", "principle-prove-it-works"]
+
+[explorer]
+template = "orch-explorer"
+skills = ["how", "why"]
+optional_skills = ["explain"]
+
+[coordinator]
+skills = ["show-me-your-work"]
+optional_skills = ["figure-it-out", "principle-sequence-verifiable-units", "technical-writing", "unslop"]

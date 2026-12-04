@@ -1,0 +1,47 @@
+# 账本
+
+在仓库根建 `.orch/<run>/`，并把 `.orch/` 加进 `.git/info/exclude`（所有 worktree 共用这个文件）。
+**每个文件只有一个写者。**
+
+| 文件 | 写者 | 内容 |
+|---|---|---|
+| `standing.md` | 协调者 | 常驻指令（见 brief.md） |
+| `units.tsv` | 协调者 | 一个任务一行，原地更新 |
+| `briefs/<task>-<attempt>.md` | 协调者 | 每次起 worker 用的 brief |
+| `results/<task>.json` | 该任务当前的 worker | 结果文件 |
+| `ledger.tsv` | 协调者（抄自 reviewer 结果） | 评审结论 |
+| `gates.md` | 协调者 | 等用户拍板的事项 |
+| `decisions.tsv` | 协调者 | 决策日志，格式按 show-me-your-work skill |
+| `status.md` | 协调者，每次从 units.tsv + ledger.tsv **重新生成** | 给人看的现状 |
+
+## units.tsv
+
+列：`id  title  role  deps  state  branch  worktree  terminal  attempts  brief`
+
+state 取值：`pending`（依赖未满足）→ `ready` → `running` → `review` → `fixing` → `verified` → `landed`；终态另有 `failed`、`abandoned`。
+
+## 结果文件（worker 写）
+
+```json
+{"task":"A","role":"implementer","outcome":"succeeded|failed|blocked",
+ "branch":"orch/login/A","head_sha":"abc123",
+ "evidence":[{"cmd":"swift test","result":"42 passed"}],
+ "skipped":["mutator 未安装，未跑"],
+ "deviations":[], "followups":[], "questions":[]}
+```
+
+reviewer 另加 `"verdict"` 和 `"findings":[{"file","line","severity","summary"}]`。
+
+## ledger.tsv
+
+列：`task  branch  head_sha  verdict  by  evidence`
+
+verdict 取值：`live-verified`（在真实界面/真机上验证过）、`unit-test-verified`、`type-check-only`、`verifier-blocked`、`verifier-failed`。
+
+- 结论绑定 head SHA：**分支一有新 commit，旧结论作废**，重新评审。
+- CI 绿只是证据之一，不算结论。改行为的任务要高于 `type-check-only` 才算 verified。
+- `verifier-blocked` 不算通过；`verifier-failed` 派修复，不是再评一遍。
+
+## gates.md
+
+每条：问题、选项、用户不回答时的默认做法、被它卡住的任务。
