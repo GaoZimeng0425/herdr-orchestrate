@@ -5,6 +5,7 @@ import { parseConfig, resolveRole, resolveSkills, type Config } from "./config";
 import { fill, terminalName, tabTitle, paneTitle } from "./naming";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
+import { readiness, launchArgv, type TerminalInfo } from "./ready";
 import { loadState, saveState, storeDir, withTask, withWorker, type RunState, type Worker } from "./state";
 
 const SKILL_DIR = resolve(import.meta.dir, "..");
@@ -60,6 +61,11 @@ function findHome(terminal: string): { space: string; tab: string } {
     if (tab) return { space: sp.id, tab: tab.id };
   }
   throw new Exit(1, `在 herdr-app ls 里找不到终端 ${terminal} 所在的空间`);
+}
+
+function tabAlive(tab: string): boolean {
+  const ls = json<{ spaces: LsSpace[] }>(["herdr-app", "ls"]);
+  return ls.spaces.some((sp) => sp.tabs.some((t) => t.id === tab));
 }
 
 function rename(kind: "tab" | "pane", id: string, name: string): boolean {
@@ -126,14 +132,27 @@ function makeWorktree(repo: string, mode: Worker["mode"], dir: string, branch: s
     : ["git", "-C", repo, "worktree", "add", dir, "-b", branch, ...(base ? [base] : [])]);
 }
 
-function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string): RunState {
-  const waited = run(["hc", "wait", w.address, "--timeout", "60", "--json"]);
-  const status = json<{ status?: { state?: string } }>(["hc", "get", "--json", w.address]).status?.state;
-  if (status === "blocked") {
-    const screen = run(["hc", "read", "--lines", "0", w.address]).out;
-    throw new Exit(2, `${w.address} 卡在对话框上，任务还没发。\n看清是什么对话框、处理后运行：orch deliver ${s.run} ${task} ${w.role} --brief ${briefPath}\n--- 屏幕 ---\n${screen}`);
+const READY_TIMEOUT_MS = 90_000;
+
+function waitReady(s: RunState, task: string, w: Worker, briefPath: string): void {
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  for (;;) {
+    const info = json<TerminalInfo & { exit_code?: number | null }>(["hc", "get", "--json", w.address]);
+    const r = readiness(info);
+    if (r === "ready") return;
+    const screen = () => run(["hc", "read", "--lines", "0", w.address]).out;
+    if (r === "blocked") {
+      throw new Exit(2, `${w.address} 卡在对话框上，任务还没发。\n看清是什么对话框、处理后运行：orch deliver ${s.run} ${task} ${w.role} --brief ${briefPath}\n--- 屏幕 ---\n${screen()}`);
+    }
+    if (r === "error") throw new Exit(3, `${w.address} 启动出错，任务还没发。\n--- 屏幕 ---\n${screen()}`);
+    if (r === "exited") throw new Exit(3, `${w.address} 已退出（exit ${info.exit_code ?? "?"}），任务没发。检查该角色的 command 配置。\n--- 最后输出 ---\n${run(["hc", "read", "--lines", "20", w.address]).out}`);
+    if (Date.now() > deadline) throw new Exit(3, `${w.address} ${READY_TIMEOUT_MS / 1000} 秒内没有报告就绪，任务还没发；hc read ${w.address} 看看`);
+    run(["hc", "wait", w.address, "--timeout", "5", "--json"]);
   }
-  if (status === "working") throw new Exit(3, `${w.address} 60 秒内没有就绪（hc wait: ${waited.out || waited.err}）；hc read ${w.address} 看看`);
+}
+
+function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string): RunState {
+  waitReady(s, task, w, briefPath);
   const message = buildMessage({
     rules,
     skills,
@@ -177,11 +196,12 @@ function cmdSpawn(args: readonly string[]): void {
     : baseDir;
   makeWorktree(p.repo, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
 
-  const place = prevTask?.tab ? ["--label", `herdr.space=${state0.space}`, "--label", `herdr.tab=${prevTask.tab}`] : ["--label", `herdr.space=${state0.space}`];
+  const liveTab = prevTask?.tab && tabAlive(prevTask.tab) ? prevTask.tab : undefined;
+  const place = liveTab ? ["--label", `herdr.space=${state0.space}`, "--label", `herdr.tab=${liveTab}`] : ["--label", `herdr.space=${state0.space}`];
   const name = terminalName(p.runName, p.task, attempt > 1 ? `${p.roleName}${attempt}` : p.roleName);
   const launched = json<{ address: string }>(["hc", "run", "--bg", "--json", "--name", name, "--cwd", dir, ...place,
-    "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, p.role.command]);
-  const tab = prevTask?.tab ?? `adopt:tb:${launched.address}`;
+    "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(process.env.SHELL || "/bin/zsh", p.role.command)]);
+  const tab = liveTab ?? `adopt:tb:${launched.address}`;
   const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false };
   const state1 = withWorker(withTask(state0, p.task, { title, tab, workers: prevTask?.workers ?? [] }), p.task, worker);
   saveState(state1);
