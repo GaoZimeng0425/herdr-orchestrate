@@ -31,7 +31,7 @@ worktree = "branch"
 [reviewer]
 rules = "reviewer"
 skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-behavior-not-implementation", "principle-prove-it-works"]
-command = "opencode --standalone --auto"
+# command = "opencode --standalone --auto"   # 待修：opencode 不会提交 hc send 粘贴进去的多行消息
 worktree = "detached"
 
 [explorer]
