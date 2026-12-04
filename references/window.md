@@ -14,7 +14,11 @@ hc run --bg --json --name orch-<run>-<task>-<role> --cwd <worktree_dir> \
 ```
 
 - hc 终端名只能用 `a-z 0-9 - _`，最长 32 字符；它显示在 Herdr 的 Agents 侧栏里，挂在你下面。
-- 启动返回的 JSON 里 `address` 就是 worker 地址，记进 `units.tsv`。检查 `first_message.sent`：为 false 时任务**没送到**，先 `hc read` 看屏幕，解决掉卡住的对话框再 `hc send`；不要盲目重发。
+- 启动返回的 JSON 里 `address` 就是 worker 地址，记进 `units.tsv`。
+- 检查 `first_message.sent`。为 false 时任务**没送到**，模板守则也没送到：
+  1. `hc read <t>` 看屏幕。一个仓库第一次开 worktree 时，Claude 会弹「信任此目录及其仓库」对话框；确认对话框里的仓库路径就是你在编排的仓库，再 `hc keys <t> down enter`。同一仓库之后的 worktree 不会再弹。其他对话框按 failure.md 处理。
+  2. `hc wait <t> --timeout 30` 等它就绪。
+  3. 补发**模板正文 + brief**（模板正文 = `<R>/templates/<模板名>.md` 去掉 frontmatter），一次 `hc send` 发完。只发 brief 会丢掉守则。
 - 同一任务的后续角色（reviewer、重做的 worker）放进同一个 tab：把 `--label herdr.space=...` 换成 `--label herdr.space=<空间 id> --label herdr.tab=<tab id>`，它会在右侧分屏。
 - 不加 `--outlive-parent`：协调者不在了，没人收结果。
 
