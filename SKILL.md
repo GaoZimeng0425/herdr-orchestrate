@@ -42,9 +42,9 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 循环，直到完成条件满足：
 
 1. **补位**：把依赖已满足的任务用 `orch spawn` 起起来，在跑的 worker 总数不超过 `max_parallel`。退出码不是 0 时按 window.md 处理。
-2. **等**：`hc wait --children any`。一次工具调用只等一次；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
+2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
-   - worker 回报完成：读 `.orch/<run>/results/<task>-<role>.json`（以文件为准，消息只是通知）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`；评审通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`；评审有问题 → 把问题清单 `hc send` 回**原来的** implementer（附 standing.md），`orch stage <run> <task> "修复 #n"`。
+   - worker 回报完成：读 `.orch/<run>/results/<task>-<role>.json`（以文件为准，消息只是通知）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`；评审通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`；评审有问题 → 把清单写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，能从任务说明推出答案就回答，推不出就问用户。**不替用户确认任何事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
 4. 状态变化时用 `orch stage` 改 tab 名；熔断用 `orch stage <run> <task> failed`。改名失败只记一笔，不影响推进。
@@ -69,8 +69,9 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 |---|---|
 | 写 brief、起 worker | `<R>/references/brief.md` |
 | 起 worker、`orch spawn` 没成功、窗口命名 | `<R>/references/window.md` |
+| 给 worker 发消息、等 worker、回答 worker 的提问、认一条通知是什么 | `<R>/references/protocol.md` |
 | 建账本、记账 | `<R>/references/store.md` |
 | worker 失败、出错、退出、失联；要不要问用户 | `<R>/references/failure.md` |
 | 合并、交付、清理 worktree | `<R>/references/landing.md` |
-| 用户要改角色、agent、skill、并发数等配置 | `<R>/roles.toml` 文件头的注释 |
+| 用户要改角色、模型、effort、agent、skill、并发数等配置 | `<R>/roles.toml` 文件头的注释 |
 | 要中断，或接手别的会话留下的编排 | `<R>/references/resume.md` |

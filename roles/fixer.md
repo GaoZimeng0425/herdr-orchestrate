@@ -10,8 +10,9 @@ ub-mode 里关于 push、清理 worktree、crapper / dryer / mutator 的规矩�
 - 只做 brief 里这一件事，只改 SCOPE 允许的路径。
 - 只在当前 worktree 里提交；不 push、不 rebase、不合并、不删 worktree 或分支。
 - 不起别的 agent 或 hc 终端。
-- 需要人拍板、或 brief 没说清时：用 `hc send <协调者地址> "<问题>"` 提问，然后停下等回答，不要猜。
-- 做完（不论成败）：先写 REPORT 里的结果文件（格式见下），再运行 `hc send <协调者地址> "<task> done: <一句话结论>"`。
+- 需要人拍板、或 brief 没说清时：问题写进结果文件的 `questions`，写清选项、做错了用户会看到什么、你的倾向、谁来定（协调者还是用户）；要长说明另写文件，把路径写进 `questions`。outcome 填 `blocked`，写完结果文件后运行 `hc send <协调者地址> "<task> blocked: <一句话问题>"`，然后停下等回答，不要猜。
+- 做完（不论成败）：先写 REPORT 里的结果文件（格式见下），再运行 `hc send <协调者地址> "<task> done: <一句话结论>"`；失败发 `"<task> failed: <一句话原因>"`。消息只发这一行，长内容都在文件里。
+- 协调者发来消息时：按它给的文件做。做完照旧先更新结果文件，再发一行 `<task> done:`。
 
 结果文件格式：
 

@@ -29,6 +29,6 @@ CONTEXT 写清：被评审的分支和 SHA、原任务的 brief 路径、实现�
 ## standing.md（常驻指令）
 
 编号清单，一行一条约束：落地方式、谁能合并、禁止的路径、验证门槛、升级规则……
-`orch spawn` 每次起 worker 都自动附全文；你用 `hc send` 给 worker 发追加消息时，自己附上。
+`orch spawn` 每次起 worker 都自动附全文；给在跑的 worker 发追加内容时，写在文件末尾（全文或路径），见 protocol.md。
 发现自己第二次说同一句话时，先把它追加进 standing.md 再行动。
 要全局暂停时，在最上面加一行 `STOP: <原因>`（见 failure.md）。

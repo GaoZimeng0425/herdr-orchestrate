@@ -8,8 +8,8 @@
 | `run.json` | `orch` 命令 | worker 地址、worktree、tab；你只读 |
 | `standing.md` | 协调者 | 常驻指令（见 brief.md） |
 | `units.tsv` | 协调者 | 一个任务一行，原地更新 |
-| `briefs/<task>-<attempt>.md` | 协调者 | 每次起 worker 用的 brief |
-| `results/<task>-<role>.json` | 该任务这个角色的 worker | 结果文件 |
+| `briefs/` | 协调者 | `<task>-<attempt>.md` 起 worker 的 brief；`<task>-review-<n>.md` 评审 brief；`<task>-fix<n>.md`、`-answer<n>.md`、`-note<n>.md` 发给在跑的 worker 的追加内容（见 protocol.md） |
+| `results/<task>-<role>.json`，及同目录的 `.md` | 该任务这个角色的 worker | 结果文件；调研报告、要长说明的问题（`<task>-<role>-q<n>.md`） |
 | `ledger.tsv` | 协调者（抄自 reviewer 结果） | 评审结论 |
 | `gates.md` | 协调者 | 等用户拍板的事项 |
 | `decisions.tsv` | 协调者 | 决策日志，格式按 show-me-your-work skill |
