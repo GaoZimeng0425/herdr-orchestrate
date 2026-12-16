@@ -6,8 +6,16 @@
 #   rules            守则文件名，对应 roles/<rules>.md
 #   skills           必读 skill，按「项目 .claude/skills → 全局 ~/.claude/skills」查找，找不到就报错
 #   optional_skills  可选 skill，协调者按需用 orch spawn --skill 加上
-#   command          启动 worker 的命令（不写就用 defaults.command），换 agent 改这里
+#   command          启动 worker 的命令（不写就用 defaults.command），换 agent 改这里。可用占位符 {model} {effort}
+#   model            模型（不写就用 defaults.model）：Claude Code 的别名（opus / sonnet / haiku 等）或完整模型名
+#   effort           effort 档位（不写就用 defaults.effort）：low / medium / high / xhigh / max
 #   worktree         branch：在任务分支上建 worktree；detached：检出到 --sha 的独立 worktree；none：直接在仓库根目录
+#
+# 模型和 effort 按角色定，依据是出错以后谁来兜底、兜底多贵：
+#   没人兜底（评审），或最费推理的找根因（修复）—— opus + high。
+#   有评审兜底（实现）—— opus + medium。
+#   协调者看出处就能抽查（调研）—— sonnet + medium。
+# effort 基本不决定花费（每轮开销主要是重读上下文），它决定的是质量：按需要给，不为了省钱压。
 
 [defaults]
 max_parallel = 4
@@ -15,30 +23,40 @@ max_attempts = 3                           # 同一任务连续失败几次就�
 landing = "stack"                          # stack：用户合并；full：评审通过后由协调者合并（需用户授权）
 worktree_dir = "../{repo}-{task}"          # 占位符：{repo} {task} {run} {role}
 branch = "orch/{run}/{task}"
-command = "claude-login --effort high"
+command = "claude-login --model {model} --effort {effort}"   # 占位符换成该角色的 model / effort，自动带引号
+model = "opus"                             # 别名跟着最新版本走；要固定版本就写完整模型名
+effort = "high"
 
 [implementer]
 rules = "implementer"
 skills = ["ub-mode"]
 optional_skills = ["architect", "typescript-best-practices"]
 worktree = "branch"
+model = "opus"                             # 没人盯着、只凭 brief 干活，模型不降
+effort = "medium"                          # 有评审兜底，用模型默认档
 
 [fixer]
 rules = "fixer"
 skills = ["ub-mode", "regression-test"]
 worktree = "branch"
+model = "opus"                             # 找根因靠推理，弱模型容易只修掉表面症状
+effort = "high"
 
 [reviewer]
 rules = "reviewer"
 skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-behavior-not-implementation", "principle-prove-it-works"]
 # command = "opencode --standalone --auto"   # 待修：opencode 不会提交 hc send 粘贴进去的多行消息
 worktree = "detached"
+model = "opus"                             # 最后一道关卡，漏掉的 blocker 没有别人兜
+effort = "high"
 
 [explorer]
 rules = "explorer"
 skills = ["how", "why"]
 optional_skills = ["explain"]
 worktree = "none"
+model = "sonnet"                           # 只读调研，每条结论都带出处，协调者抽查得到
+effort = "medium"
 
 [coordinator]
 skills = ["show-me-your-work"]

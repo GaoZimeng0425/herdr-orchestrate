@@ -1,7 +1,17 @@
+import { fill } from "./naming";
+
 export type Landing = "stack" | "full";
 export type WorktreeMode = "branch" | "detached" | "none";
 
-export interface Defaults {
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+interface Dials {
+  readonly model?: string;
+  readonly effort?: Effort;
+}
+
+export interface Defaults extends Dials {
   readonly max_parallel: number;
   readonly max_attempts: number;
   readonly landing: Landing;
@@ -10,7 +20,7 @@ export interface Defaults {
   readonly command: string;
 }
 
-export interface Role {
+export interface Role extends Dials {
   readonly rules: string;
   readonly skills: readonly string[];
   readonly optional_skills: readonly string[];
@@ -26,8 +36,8 @@ export interface Config {
 
 type Table = Record<string, unknown>;
 
-const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command"];
-const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree"];
+const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command", "model", "effort"];
+const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort"];
 const COORDINATOR_KEYS = ["skills", "optional_skills"];
 
 function asTable(value: unknown, where: string): Table {
@@ -77,6 +87,13 @@ function oneOf<T extends string>(table: Table, key: string, where: string, allow
   return v as T;
 }
 
+function parseDials(t: Table, where: string): Dials {
+  return {
+    model: t.model === undefined ? undefined : str(t, "model", where),
+    effort: t.effort === undefined ? undefined : oneOf(t, "effort", where, EFFORTS),
+  };
+}
+
 function parseDefaults(t: Table): Defaults {
   checkKeys(t, DEFAULT_KEYS, "defaults");
   return {
@@ -86,6 +103,7 @@ function parseDefaults(t: Table): Defaults {
     worktree_dir: str(t, "worktree_dir", "defaults"),
     branch: str(t, "branch", "defaults"),
     command: str(t, "command", "defaults"),
+    ...parseDials(t, "defaults"),
   };
 }
 
@@ -97,6 +115,7 @@ function parseRole(t: Table, name: string): Role {
     optional_skills: strList(t, "optional_skills", name),
     command: t.command === undefined ? undefined : str(t, "command", name),
     worktree: t.worktree === undefined ? "branch" : oneOf(t, "worktree", name, ["branch", "detached", "none"] as const),
+    ...parseDials(t, name),
   };
 }
 
@@ -112,10 +131,17 @@ export function parseConfig(globalText: string, projectText: string | null): Con
   };
 }
 
+// 值会经 zsh -lic 执行，所以带上单引号：sonnet[1m] 不加引号会被当成通配符
+function quoted(v: string | undefined): string | undefined {
+  return v === undefined ? undefined : `'${v.replaceAll("'", "'\\''")}'`;
+}
+
 export function resolveRole(cfg: Config, name: string): Role & { readonly command: string } {
   const role = cfg.roles[name];
   if (!role) throw new Error(`未知角色 ${name}（已配置：${Object.keys(cfg.roles).join(", ")}）`);
-  return { ...role, command: role.command ?? cfg.defaults.command };
+  const model = role.model ?? cfg.defaults.model;
+  const effort = role.effort ?? cfg.defaults.effort;
+  return { ...role, model, effort, command: fill(role.command ?? cfg.defaults.command, { model: quoted(model), effort: quoted(effort) }) };
 }
 
 export function resolveSkills(

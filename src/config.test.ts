@@ -8,7 +8,9 @@ max_attempts = 3
 landing = "stack"
 worktree_dir = "../{repo}-{task}"
 branch = "orch/{run}/{task}"
-command = "claude-login --effort high"
+command = "claude-login --model {model} --effort {effort}"
+model = "opus"
+effort = "high"
 
 [implementer]
 rules = "implementer"
@@ -21,6 +23,12 @@ rules = "reviewer"
 skills = ["blast-radius", "principle-prove-it-works"]
 command = "opencode --standalone --auto"
 worktree = "detached"
+
+[explorer]
+rules = "explorer"
+skills = []
+model = "sonnet"
+effort = "medium"
 
 [coordinator]
 skills = ["show-me-your-work"]
@@ -46,10 +54,16 @@ skills = ["code-review"]
 
   test("a misspelled key is an error naming the key", () => {
     expect(() => parseConfig(GLOBAL, "[reviewer]\nskils = []")).toThrow("reviewer.skils");
+    expect(() => parseConfig(GLOBAL, '[defaults]\nmodle = "sonnet"')).toThrow("defaults.modle");
   });
 
   test("a bad landing value is an error", () => {
     expect(() => parseConfig(GLOBAL, '[defaults]\nlanding = "yolo"')).toThrow("landing");
+  });
+
+  test("a bad effort value is an error", () => {
+    expect(() => parseConfig(GLOBAL, '[defaults]\neffort = "ultra"')).toThrow("defaults.effort");
+    expect(() => parseConfig(GLOBAL, '[explorer]\neffort = "low"')).not.toThrow();
   });
 
   test("a project file can add a new role that names its rules", () => {
@@ -63,8 +77,30 @@ skills = ["code-review"]
 });
 
 describe("resolveRole", () => {
-  test("a role without its own command uses the default command", () => {
-    expect(resolveRole(parseConfig(GLOBAL, null), "implementer").command).toBe("claude-login --effort high");
+  test("a role without its own command, model or effort runs the defaults", () => {
+    expect(resolveRole(parseConfig(GLOBAL, null), "implementer").command).toBe("claude-login --model 'opus' --effort 'high'");
+  });
+
+  test("a role's own model and effort win over the defaults", () => {
+    const explorer = resolveRole(parseConfig(GLOBAL, null), "explorer");
+    expect(explorer.command).toBe("claude-login --model 'sonnet' --effort 'medium'");
+    expect(explorer.model).toBe("sonnet");
+  });
+
+  test("a project file can turn one dial of one role", () => {
+    expect(resolveRole(parseConfig(GLOBAL, '[explorer]\nmodel = "haiku"'), "explorer").command).toBe("claude-login --model 'haiku' --effort 'medium'");
+  });
+
+  test("a role's own command is used as it is", () => {
+    expect(resolveRole(parseConfig(GLOBAL, null), "reviewer").command).toBe("opencode --standalone --auto");
+  });
+
+  test("a command that uses {model} needs a model to be set", () => {
+    expect(() => resolveRole(parseConfig(GLOBAL.replace('model = "opus"\n', ""), null), "implementer")).toThrow("{model}");
+  });
+
+  test("dials are quoted for the shell, so a [1m] suffix stays literal", () => {
+    expect(resolveRole(parseConfig(GLOBAL, '[explorer]\nmodel = "sonnet[1m]"'), "explorer").command).toBe("claude-login --model 'sonnet[1m]' --effort 'medium'");
   });
 
   test("an unknown role is an error listing the known ones", () => {
