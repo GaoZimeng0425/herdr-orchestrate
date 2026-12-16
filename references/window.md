@@ -3,12 +3,21 @@
 ## 起 worker
 
 ```sh
-orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--skill <名>]...
+orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>]
 ```
 
 它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；`detached` 角色检出到 `--sha`，评审必须给 `--sha`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去。
 
 `--title` 只在第一次起这个任务时必填。worker 地址、worktree、tab 都记在 `.orch/<run>/run.json`，由 orch 维护，你只读。
+
+## 起在另一台机器
+
+配了 `[machines.<名>]`（见 roles.toml 文件头）后，`--on <名>` 把 worker 起在那台：worktree、skill 路径都在那台解析，tab 开在那台的 Herdr 空间。
+
+- 同一任务后续的评审、修复不写 `--on` 就跟着上一个 worker 的机器。换机器要显式写 `--on`，并且那台得先拿到分支。
+- 每台在跑的 worker 不超过该机的 `max_parallel`，本机按 `defaults.max_parallel`。
+- 那台第一次打开这个仓库会弹「信任此目录」，处理方式同下面退出码 2。
+- 机器失联时 `orch config` 会报出来；起之前先跑一次。
 
 ## 退出码
 

@@ -6,6 +6,8 @@ import { fill, terminalName, tabTitle, paneTitle } from "./naming";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
 import { readiness, launchArgv, type TerminalInfo } from "./ready";
+import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
+import { checkMachine, existingFiles, mustAt, placeFor, runAt, type Place } from "./remote";
 import { loadState, saveState, storeDir, withTask, withWorker, type RunState, type Worker } from "./state";
 
 const SKILL_DIR = resolve(import.meta.dir, "..");
@@ -87,10 +89,32 @@ function cmdConfig(args: readonly string[]): void {
     return [name, { ...r, required: resolveSkills(r.skills, repo, HOME, existsSync), optional: resolveSkills(r.optional_skills, repo, HOME, existsSync) }];
   }));
   const coordinator = resolveSkills(cfg.coordinator.skills, repo, HOME, existsSync);
-  process.stdout.write(JSON.stringify({ defaults: cfg.defaults, roles, coordinator }, null, 2) + "\n");
+  const machines = checkMachines(cfg);
+  process.stdout.write(JSON.stringify({ defaults: cfg.defaults, roles, coordinator, machines }, null, 2) + "\n");
   const missing = [...Object.values(roles).flatMap((r) => r.required.missing), ...coordinator.missing];
   if (missing.length > 0) throw new Exit(1, `必需的 skill 找不到：${[...new Set(missing)].join(", ")}`);
+  const broken = Object.values(machines).flatMap((m) => m.problems);
+  if (broken.length > 0) throw new Exit(1, `机器配置有问题：\n${broken.join("\n")}`);
   void args;
+}
+
+function checkMachines(cfg: Config) {
+  const names = Object.keys(cfg.machines);
+  if (names.length === 0) return {};
+  const spaces = json<{ spaces: LsSpace[] }>(["herdr-app", "ls"]).spaces.map((sp) => sp.id);
+  return Object.fromEntries(names.map((name) => {
+    const problems = checkMachine(cfg, name, spaces);
+    if (problems.length > 0) return [name, { ...cfg.machines[name], problems }];
+    const place = placeFor(cfg, "", "", name);
+    const roles = Object.fromEntries(Object.keys(cfg.roles).map((r) => [r, skillsAt(place, resolveRole(cfg, r).skills)]));
+    const missing = Object.values(roles).flatMap((s) => s.missing.map((n) => `${name}：那台找不到 skill ${n}`));
+    return [name, { ...cfg.machines[name], repo: place.repo, roles, problems: [...new Set(missing)] }];
+  }));
+}
+
+function skillsAt(place: Place, names: readonly string[]) {
+  const candidates = names.flatMap((n) => [`${place.repo}/.claude/skills/${n}/SKILL.md`, `${place.home}/.claude/skills/${n}/SKILL.md`]);
+  return resolveSkills(names, place.repo, place.home, existingFiles(place, candidates));
 }
 
 function cmdInit(args: readonly string[]): void {
@@ -116,18 +140,19 @@ function cmdInit(args: readonly string[]): void {
   process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, tabRenamed: renamed }) + "\n");
 }
 
-function makeWorktree(repo: string, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined): void {
+function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined): void {
   if (mode === "none") return;
-  if (existsSync(dir)) {
-    if (run(["git", "-C", dir, "rev-parse", "--git-dir"]).code !== 0) throw new Exit(1, `目录已存在但不是 git worktree：${dir}`);
+  const repo = place.repo;
+  if (runAt(place, ["test", "-e", dir]).code === 0) {
+    if (runAt(place, ["git", "-C", dir, "rev-parse", "--git-dir"]).code !== 0) throw new Exit(1, `目录已存在但不是 git worktree：${dir}`);
     return;
   }
   if (mode === "detached") {
-    must(["git", "-C", repo, "worktree", "add", "--detach", dir, need(sha, "--sha（评审要检出的 commit）")]);
+    mustAt(place, ["git", "-C", repo, "worktree", "add", "--detach", dir, need(sha, "--sha（评审要检出的 commit）")]);
     return;
   }
-  const branchExists = run(["git", "-C", repo, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).code === 0;
-  must(branchExists
+  const branchExists = runAt(place, ["git", "-C", repo, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).code === 0;
+  mustAt(place, branchExists
     ? ["git", "-C", repo, "worktree", "add", dir, branch]
     : ["git", "-C", repo, "worktree", "add", dir, "-b", branch, ...(base ? [base] : [])]);
 }
@@ -151,14 +176,16 @@ function waitReady(s: RunState, task: string, w: Worker, briefPath: string): voi
   }
 }
 
-function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string): RunState {
+function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, via: string | undefined): RunState {
   waitReady(s, task, w, briefPath);
   const message = buildMessage({
+    task,
+    reportVia: via,
     rules,
     skills,
     brief: readFileSync(briefPath, "utf8"),
     reportPath: `${storeDir(s.repo, s.run)}/results/${task}-${w.role}.json`,
-    coordinator: s.coordinator,
+    coordinator: replyAddress(s.coordinator, via),
     standing: readFileSync(`${storeDir(s.repo, s.run)}/standing.md`, "utf8"),
   });
   const sent = json<{ started?: boolean }>(["hc", "send", "--json", w.address, message]);
@@ -174,50 +201,60 @@ function prepare(args: readonly string[]) {
   const repo = repoRoot();
   const cfg = loadConfig(repo);
   const role = resolveRole(cfg, roleName);
-  const skills = resolveSkills([...role.skills, ...(opt.skill ?? [])], repo, HOME, existsSync);
-  if (skills.missing.length > 0) throw new Exit(1, `skill 找不到：${skills.missing.join(", ")}（查找顺序：${repo}/.claude/skills → ${HOME}/.claude/skills）`);
+  const state = loadState(repo, runName);
+  const prevTask = state.tasks[task];
+  // 同一任务的评审、修复默认跟着上一个 worker 的机器：评审要看得到实现者的分支
+  const machine = opt.on?.[0] ?? prevTask?.workers.at(-1)?.machine;
+  const place = placeFor(cfg, repo, HOME, machine);
+  const skills = skillsAt(place, [...role.skills, ...(opt.skill ?? [])]);
+  if (skills.missing.length > 0) throw new Exit(1, `skill 找不到：${skills.missing.join(", ")}（查找顺序：${place.repo}/.claude/skills → ${place.home}/.claude/skills${machine ? `，在 ${machine} 上` : ""}）`);
   const rulesPath = `${SKILL_DIR}/roles/${role.rules}.md`;
   if (!existsSync(rulesPath)) throw new Exit(1, `守则文件不存在：${rulesPath}`);
   const briefPath = resolve(need(opt.brief?.[0], "--brief <文件>"));
   if (!existsSync(briefPath)) throw new Exit(1, `brief 文件不存在：${briefPath}`);
-  return { runName, task, roleName, repo, cfg, role, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt };
+  return { runName, task, roleName, repo, cfg, role, state, prevTask, place, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt };
 }
 
 function cmdSpawn(args: readonly string[]): void {
   const p = prepare(args);
-  const state0 = loadState(p.repo, p.runName);
-  const prevTask = state0.tasks[p.task];
+  const { state: state0, prevTask, place } = p;
   const title = p.opt.title?.[0] ?? prevTask?.title ?? need(undefined, "--title <任务短名>（第一次起这个任务时必填）");
   const attempt = (prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0) + 1;
   const vars = { repo: basename(p.repo), task: p.task, run: p.runName, role: p.roleName };
-  const baseDir = resolve(p.repo, fill(p.cfg.defaults.worktree_dir, vars));
-  const dir = p.role.worktree === "none" ? p.repo
+  const baseDir = resolve(place.repo, fill(p.cfg.defaults.worktree_dir, vars));
+  const dir = p.role.worktree === "none" ? place.repo
     : p.role.worktree === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
     : baseDir;
-  makeWorktree(p.repo, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
+  makeWorktree(place, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
 
-  const liveTab = prevTask?.tab && tabAlive(prevTask.tab) ? prevTask.tab : undefined;
-  const place = liveTab ? ["--label", `herdr.space=${state0.space}`, "--label", `herdr.tab=${liveTab}`] : ["--label", `herdr.space=${state0.space}`];
+  // tab 属于某台机器的空间，换了机器就不能沿用
+  const reusable = prevTask?.tab && splitId(prevTask.tab).machine === place.machine && tabAlive(prevTask.tab);
+  const liveTab = reusable ? prevTask.tab : undefined;
+  const space = place.space ?? state0.space;
+  const labels = ["--label", `herdr.space=${space}`, ...(liveTab ? ["--label", `herdr.tab=${splitId(liveTab).id}`] : [])];
+  const on = place.machine ? ["--on", place.machine] : [];
   const name = terminalName(p.runName, p.task, attempt > 1 ? `${p.roleName}${attempt}` : p.roleName);
-  const launched = json<{ address: string }>(["hc", "run", "--bg", "--json", "--name", name, "--cwd", dir, ...place,
-    "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(process.env.SHELL || "/bin/zsh", p.role.command)]);
-  const tab = liveTab ?? `adopt:tb:${launched.address}`;
-  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false };
+  const launched = json<{ address: string }>(["hc", "run", "--bg", "--json", ...on, "--name", name, "--cwd", dir, ...labels,
+    "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
+  const adopt = adoptIds(launched.address);
+  const tab = liveTab ?? adopt.tab;
+  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine };
   const state1 = withWorker(withTask(state0, p.task, { title, tab, workers: prevTask?.workers ?? [] }), p.task, worker);
   saveState(state1);
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
-  rename("pane", `adopt:p:${launched.address}`, paneTitle(p.roleName, attempt));
-  deliver(state1, p.task, worker, p.briefPath, p.skills, p.rules);
-  process.stdout.write(JSON.stringify({ address: launched.address, name, worktree: dir, tab, delivered: true }) + "\n");
+  rename("pane", adopt.pane, paneTitle(p.roleName, attempt));
+  deliver(state1, p.task, worker, p.briefPath, p.skills, p.rules, place.via);
+  process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true }) + "\n");
 }
 
 function cmdDeliver(args: readonly string[]): void {
   const p = prepare(args);
-  const s = loadState(p.repo, p.runName);
+  const s = p.state;
   const w = [...(s.tasks[p.task]?.workers ?? [])].reverse().find((x) => x.role === p.roleName);
   if (!w) throw new Exit(1, `任务 ${p.task} 没有 ${p.roleName} worker`);
   if (w.delivered) throw new Exit(1, `${w.address} 的任务已经送达过，不重发；要追加内容用 hc send`);
-  deliver(s, p.task, w, p.briefPath, p.skills, p.rules);
+  if (w.machine !== p.place.machine) throw new Exit(1, `${w.address} 在 ${w.machine ?? "本机"}，与 --on 不一致`);
+  deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place.via);
   process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");
 }
 
@@ -240,28 +277,58 @@ function cmdClean(args: readonly string[]): void {
   const dry = bool.has("dry-run");
   const workers = Object.values(s.tasks).flatMap((t) => t.workers);
   if (!dry) workers.forEach((w) => { run(["hc", "kill", w.address]); run(["hc", "rm", w.address]); });
-  const dirs = [...new Set(workers.filter((w) => w.mode !== "none").map((w) => w.worktree))].filter(existsSync);
-  const dirty = dirs.map((d) => ({ dir: d, changes: run(["git", "-C", d, "status", "--porcelain"]).out })).filter((x) => x.changes);
-  const removable = dirs.filter((d) => !dirty.some((x) => x.dir === d));
-  if (!dry) { removable.forEach((d) => must(["git", "-C", repo, "worktree", "remove", d])); run(["git", "-C", repo, "worktree", "prune"]); }
-  process.stdout.write(JSON.stringify({ dryRun: dry, terminals: workers.map((w) => w.address), removed: removable, kept: dirty }, null, 2) + "\n");
+  const cfg = loadConfig(repo);
+  const machines = [...new Set(workers.map((w) => w.machine))];
+  const perMachine = machines.map((machine) => {
+    const place = placeFor(cfg, repo, HOME, machine);
+    const dirs = [...new Set(workers.filter((w) => w.machine === machine && w.mode !== "none").map((w) => w.worktree))]
+      .filter((d) => runAt(place, ["test", "-e", d]).code === 0);
+    const dirty = dirs.map((d) => ({ machine: machine ?? null, dir: d, changes: runAt(place, ["git", "-C", d, "status", "--porcelain"]).out })).filter((x) => x.changes);
+    const removable = dirs.filter((d) => !dirty.some((x) => x.dir === d));
+    if (!dry) { removable.forEach((d) => mustAt(place, ["git", "-C", place.repo, "worktree", "remove", d])); runAt(place, ["git", "-C", place.repo, "worktree", "prune"]); }
+    return { removed: removable.map((d) => (machine ? `${machine}:${d}` : d)), dirty };
+  });
+  const dirty = perMachine.flatMap((x) => x.dirty);
+  process.stdout.write(JSON.stringify({ dryRun: dry, terminals: workers.map((w) => w.address), removed: perMachine.flatMap((x) => x.removed), kept: dirty }, null, 2) + "\n");
   if (dirty.length > 0) throw new Exit(1, "有未提交改动的 worktree 没删，见 kept；先问用户怎么处理");
+}
+
+/** 远程 worker 忘了用 hc file write 时，结果会落在它自己那台；在这里拦下，不让协调者误判为没交。 */
+function cmdResult(args: readonly string[]): void {
+  const { pos } = flags(args);
+  const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
+  const repo = repoRoot();
+  const s = loadState(repo, runName);
+  const path = `${storeDir(repo, runName)}/results/${task}-${roleName}.json`;
+  if (existsSync(path)) {
+    const text = readFileSync(path, "utf8");
+    try { JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${path}`); }
+    process.stdout.write(text.endsWith("\n") ? text : text + "\n");
+    return;
+  }
+  const w = [...(s.tasks[task]?.workers ?? [])].reverse().find((x) => x.role === roleName);
+  const strayAt = w?.machine && runAt(placeFor(loadConfig(repo), repo, HOME, w.machine), ["test", "-f", path]).code === 0;
+  const hint = strayAt
+    ? `它写到了 ${w.machine} 本地的同名路径。让它补写：hc send ${w.address} "${task} 指令: 结果文件要用 hc file write --on <协调者机器> 写回协调者机器，见 REPORT"`
+    : "worker 还没写；hc read 看它的屏幕";
+  throw new Exit(1, `结果文件不在本机：${path}\n${hint}`);
 }
 
 const USAGE = `orch：编排模式的固定步骤
 
   orch config                                   合并并校验配置，解析 skill 路径
   orch init <run>                               建账本，定位空间，给协调者 tab 改名
-  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--skill <名>]...
+  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>]
                                                 建 worktree、起 worker、命名、等就绪、发任务
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
+  orch result <run> <task> <role>               读结果文件；远程 worker 写错机器时指出来
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；64 参数错误`;
 
 const COMMANDS: Record<string, (args: readonly string[]) => void> = {
-  config: cmdConfig, init: cmdInit, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, clean: cmdClean,
+  config: cmdConfig, init: cmdInit, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,
 };
 
 export function main(argv: readonly string[]): number {

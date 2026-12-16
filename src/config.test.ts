@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseConfig, resolveRole, resolveSkills } from "./config";
+import { parseConfig, resolveRole, resolveSkills, requireMachine } from "./config";
 
 const GLOBAL = `
 [defaults]
@@ -124,5 +124,34 @@ describe("resolveSkills", () => {
   test("reports every missing skill", () => {
     const r = resolveSkills(["a", "b"], "/repo", "/home", exists([]));
     expect(r.missing).toEqual(["a", "b"]);
+  });
+});
+
+describe("machines", () => {
+  const MBP = '[machines.mbp]\nrepo = "~/code/app"\nspace = "sp1"\ncoordinator = "home-mac"';
+
+  test("a configured machine falls back to the default parallelism and zsh", () => {
+    const m = parseConfig(GLOBAL, MBP).machines.mbp;
+    expect(m).toEqual({ repo: "~/code/app", space: "sp1", coordinator: "home-mac", max_parallel: 4, shell: "/bin/zsh" });
+  });
+
+  test("without machines the config has none, so every worker stays local", () => {
+    expect(parseConfig(GLOBAL, null).machines).toEqual({});
+  });
+
+  test("a machine missing where to report back is an error naming the key", () => {
+    expect(() => parseConfig(GLOBAL, '[machines.mbp]\nrepo = "~/a"\nspace = "sp1"')).toThrow("machines.mbp.coordinator");
+  });
+
+  test("a misspelled machine key is an error", () => {
+    expect(() => parseConfig(GLOBAL, MBP + '\nmax_paralel = 2')).toThrow("machines.mbp.max_paralel");
+  });
+
+  test("machines are not mistaken for roles", () => {
+    expect(Object.keys(parseConfig(GLOBAL, MBP).roles)).not.toContain("machines");
+  });
+
+  test("spawning on an unconfigured machine names the configured ones", () => {
+    expect(() => requireMachine(parseConfig(GLOBAL, MBP), "vps")).toThrow("mbp");
   });
 });

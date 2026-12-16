@@ -28,9 +28,19 @@ export interface Role extends Dials {
   readonly worktree: WorktreeMode;
 }
 
+/** 另一台经 hc 连着的机器：worker 可以起在那台上，结果仍写回本机的账本。 */
+export interface Machine {
+  readonly repo: string;
+  readonly space: string;
+  readonly coordinator: string;
+  readonly max_parallel: number;
+  readonly shell: string;
+}
+
 export interface Config {
   readonly defaults: Defaults;
   readonly roles: Readonly<Record<string, Role>>;
+  readonly machines: Readonly<Record<string, Machine>>;
   readonly coordinator: { readonly skills: readonly string[]; readonly optional_skills: readonly string[] };
 }
 
@@ -39,6 +49,9 @@ type Table = Record<string, unknown>;
 const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command", "model", "effort"];
 const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort"];
 const COORDINATOR_KEYS = ["skills", "optional_skills"];
+const MACHINE_KEYS = ["repo", "space", "coordinator", "max_parallel", "shell"];
+// worker 经这个 shell 的 -lic 启动，才能拿到那台 .zshrc 里的 PATH（claude、bun 全局命令）
+const DEFAULT_MACHINE_SHELL = "/bin/zsh";
 
 function asTable(value: unknown, where: string): Table {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -119,13 +132,28 @@ function parseRole(t: Table, name: string): Role {
   };
 }
 
+function parseMachine(t: Table, name: string, fallbackParallel: number): Machine {
+  const where = `machines.${name}`;
+  checkKeys(t, MACHINE_KEYS, where);
+  return {
+    repo: str(t, "repo", where),
+    space: str(t, "space", where),
+    coordinator: str(t, "coordinator", where),
+    max_parallel: t.max_parallel === undefined ? fallbackParallel : int(t, "max_parallel", where),
+    shell: t.shell === undefined ? DEFAULT_MACHINE_SHELL : str(t, "shell", where),
+  };
+}
+
 export function parseConfig(globalText: string, projectText: string | null): Config {
   const merged = mergeSections(Bun.TOML.parse(globalText) as Table, projectText ? (Bun.TOML.parse(projectText) as Table) : {});
-  const { defaults = {}, coordinator = {}, ...roleTables } = merged;
+  const { defaults = {}, coordinator = {}, machines = {}, ...roleTables } = merged;
   const coord = asTable(coordinator, "coordinator");
   checkKeys(coord, COORDINATOR_KEYS, "coordinator");
+  const parsedDefaults = parseDefaults(asTable(defaults, "defaults"));
   return {
-    defaults: parseDefaults(asTable(defaults, "defaults")),
+    defaults: parsedDefaults,
+    machines: Object.fromEntries(Object.entries(asTable(machines, "machines"))
+      .map(([name, t]) => [name, parseMachine(asTable(t, `machines.${name}`), name, parsedDefaults.max_parallel)])),
     roles: Object.fromEntries(Object.entries(roleTables).map(([name, t]) => [name, parseRole(asTable(t, name), name)])),
     coordinator: { skills: strList(coord, "skills", "coordinator"), optional_skills: strList(coord, "optional_skills", "coordinator") },
   };
@@ -134,6 +162,15 @@ export function parseConfig(globalText: string, projectText: string | null): Con
 // 值会经 zsh -lic 执行，所以带上单引号：sonnet[1m] 不加引号会被当成通配符
 function quoted(v: string | undefined): string | undefined {
   return v === undefined ? undefined : `'${v.replaceAll("'", "'\\''")}'`;
+}
+
+export function requireMachine(cfg: Config, name: string): Machine {
+  const m = cfg.machines[name];
+  if (!m) {
+    const known = Object.keys(cfg.machines);
+    throw new Error(`未配置的机器 ${name}（已配置：${known.length > 0 ? known.join(", ") : "无，见 roles.toml 文件头的 [machines.<名>]"}）`);
+  }
+  return m;
 }
 
 export function resolveRole(cfg: Config, name: string): Role & { readonly command: string } {

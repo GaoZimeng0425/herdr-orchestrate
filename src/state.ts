@@ -7,6 +7,8 @@ export interface Worker {
   readonly worktree: string;
   readonly mode: "branch" | "detached" | "none";
   readonly delivered: boolean;
+  /** 起在另一台时的机器名；本机为空 */
+  readonly machine?: string;
 }
 
 export interface TaskState {

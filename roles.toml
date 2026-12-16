@@ -16,6 +16,16 @@
 #   有评审兜底（实现）—— opus + medium。
 #   协调者看出处就能抽查（调研）—— sonnet + medium。
 # effort 基本不决定花费（每轮开销主要是重读上下文），它决定的是质量：按需要给，不为了省钱压。
+#
+# 另一台机器（可选，一般写在项目 .orch.toml，属于个人环境）：
+#   [machines.<名>]   名字 = 本机 hc machine ls 里的机器名；orch spawn --on <名> 把 worker 起在那台
+#   repo              那台上的仓库根，可写 ~/
+#   space             那台的 Herdr 空间 id（herdr-app ls 里去掉「<名>/」前缀的部分）
+#   coordinator       本机在那台 hc machine ls 里的名字；worker 经它回报、回写结果
+#   max_parallel      这台的并发上限（不写就用 defaults.max_parallel）
+#   shell             起 worker 用的 shell（默认 /bin/zsh，以 -lic 启动拿到 .zshrc 里的 PATH）
+# 结果文件仍写在本机账本：orch 会告诉远程 worker 用 hc file write --on <coordinator> 写回来。
+# 同一任务的评审、修复默认跟着上一个 worker 的机器，评审才看得到实现者的分支。
 
 [defaults]
 max_parallel = 4

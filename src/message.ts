@@ -1,10 +1,21 @@
 export interface MessageParts {
+  readonly task: string;
   readonly rules: string;
   readonly skills: readonly string[];
   readonly brief: string;
   readonly reportPath: string;
   readonly coordinator: string;
   readonly standing: string;
+  /** worker 在另一台时，协调者机器在那台的 hc 名字；结果文件和追加文件都在协调者机器上。 */
+  readonly reportVia?: string;
+}
+
+function remoteNote(via: string): string {
+  return [
+    `结果文件和协调者发给你的文件都在协调者的机器上，不在你这台。`,
+    `写：先写到你这台的临时文件，再运行 \`hc file write --on ${via} <上面的路径> < <临时文件>\`；同目录的 .md 也这样写。`,
+    `读：协调者发来的文件用 \`hc file read --on ${via} <路径>\`。`,
+  ].join("\n");
 }
 
 export function buildMessage(p: MessageParts): string {
@@ -13,7 +24,7 @@ export function buildMessage(p: MessageParts): string {
     p.rules.trim(),
     `## SKILLS（开工前完整读这些文件并照做）\n${skills}`,
     `## BRIEF\n${p.brief.trim()}`,
-    `## REPORT\n结果文件：${p.reportPath}\n协调者地址：${p.coordinator}`,
+    [`## REPORT\n任务 id：${p.task}（回报消息以它开头）\n结果文件：${p.reportPath}\n协调者地址：${p.coordinator}`, ...(p.reportVia ? [remoteNote(p.reportVia)] : [])].join("\n"),
     `## STANDING（常驻指令）\n${p.standing.trim()}`,
   ].join("\n\n");
 }
