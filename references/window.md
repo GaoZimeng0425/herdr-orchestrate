@@ -26,7 +26,7 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 「信任此目录及其仓库」，且里面的仓库路径就是你在编排的仓库：`hc keys <地址> down enter`。同一仓库后面的 worktree 不会再弹。
   - 其他对话框按 failure.md 的「什么问用户」处理。
   - 处理完运行输出里给的 `orch deliver ...` 补发。**不要再 spawn 一次**。
-- **3**：60 秒内没就绪，或者 hc 没确认送达。先 `hc read <地址>` 看清楚，不要盲目重发。
+- **3**：90 秒内没就绪，或者 hc 没确认送达。先 `hc read <地址>` 看清楚，不要盲目重发。
 - **1 / 64**：配置、参数或 git 出错，看报错修。
 
 `orch result` 另有退出码 **4**：结果文件已经打出来了，但这个角色是只读的（roles.toml 里 `read_only = true`，现在是评审和调研），它的目录和起跑时不一样，输出里有改动清单；或者目录现在读不了，输出里是原因。这份结论先别用。
