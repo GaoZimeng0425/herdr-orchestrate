@@ -13,7 +13,7 @@
 |---|---|
 | 范围太大、上下文用完 | 拆小再起 |
 | 网络抖动、启动失败 | 原样重试 |
-| 用量到顶（屏幕上有 `Usage limit reached`、`Continuing automatically`）、登录失效（`Not logged in`、`invalid_api_key`）、模型名不存在 | **不重试**。重起的 worker 用同一个账号、同一份配置，一样失败，还白烧一次 `attempts`。用量到顶时 worker 多半停在那儿、到点自己接着做：不要关掉它，也不要重起，否则两个人做同一件事。告诉用户恢复时间；好几个任务都这样时写 `STOP:`，恢复后删掉再补位。模型名不存在就改 roles.toml 里该角色的 `model` 再起 |
+| 用量到顶（屏幕上有 `Usage limit reached`、`Continuing automatically`）、登录失效（`Not logged in`、`invalid_api_key`）、模型名不存在 | **不重试**。重起的 worker 用同一个账号、同一份配置，一样失败，还白烧一次 `attempts`。用量到顶：worker 还停在那儿等恢复的，不要关掉它，也不要重起，否则两个人做同一件事；已经退出的，等过了屏幕上的恢复时间再补位。告诉用户恢复时间；好几个任务都这样时在 `standing.md` 顶部写 `STOP:`，恢复后删掉再补位。模型名不存在就改 roles.toml 里该角色的 `model` 再起 |
 | 工具报错 | 换模型或换 agent 重试（改该角色的 `model` / `command`，见 roles.toml 文件头） |
 | 原因不明 | 重试一次 |
 
