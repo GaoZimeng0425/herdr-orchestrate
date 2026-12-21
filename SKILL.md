@@ -47,7 +47,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 1. **补位**：把依赖已满足的任务用 `orch spawn` 起起来，在跑的 worker 总数不超过 `max_parallel`；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。
 2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
-   - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器时它会指出来）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`。
+   - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`。
    - 评审回来先**裁定**，按 findings 的严重度：
      - 有 blocker 或 major → 把这些条目写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。同一份 fix 里不夹 minor。
      - 只有 minor，或零发现 → 按通过处理：`ledger.tsv` 记结论，`orch stage <run> <task> done`；minor 原样抄进 `followups.md`，留到收尾一次修，不为它再起评审。

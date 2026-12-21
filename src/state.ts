@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { RunMode } from "./mode";
 
+/** 目录在某一刻的样子，见 snapshot.ts：HEAD 和没提交的改动清单。 */
+export interface Snapshot {
+  readonly head: string;
+  /** git status --porcelain 的每一行，原样保存 */
+  readonly dirty: readonly string[];
+}
+
 export interface Worker {
   readonly role: string;
   readonly attempt: number;
@@ -10,6 +17,8 @@ export interface Worker {
   readonly delivered: boolean;
   /** 起在另一台时的机器名；本机为空 */
   readonly machine?: string;
+  /** 只读角色（roles.toml 的 read_only）起跑时的目录快照 */
+  readonly snapshot?: Snapshot;
 }
 
 export interface TaskState {

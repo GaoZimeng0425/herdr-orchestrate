@@ -7,10 +7,11 @@ import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
 import { foreignResultPaths, pickResult, resultName } from "./results";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
-import { readiness, launchArgv, type TerminalInfo } from "./ready";
+import { readiness, launchArgv, workerRefusal, type TerminalInfo } from "./ready";
 import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
 import { checkMachine, existingFiles, mustAt, placeFor, runAt, type Place } from "./remote";
-import { loadState, saveState, storeDir, withTask, withWorker, type RunState, type Worker } from "./state";
+import { diffSnapshots, snapshotAt } from "./snapshot";
+import { loadState, saveState, storeDir, withTask, withWorker, type RunState, type Snapshot, type Worker } from "./state";
 
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const HOME = homedir();
@@ -253,6 +254,8 @@ function cmdSpawn(args: readonly string[]): void {
     : p.role.worktree === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
     : baseDir;
   makeWorktree(place, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
+  // 只读角色的目录快照要在 worker 起来之前拍，它才是「起跑时的样子」
+  const snapshot = p.role.read_only ? snapshotAt(place, dir) : undefined;
 
   // tab 属于某台机器的空间，换了机器就不能沿用
   const reusable = prevTask?.tab && splitId(prevTask.tab).machine === place.machine && tabAlive(prevTask.tab);
@@ -265,7 +268,7 @@ function cmdSpawn(args: readonly string[]): void {
     "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
   const adopt = adoptIds(launched.address);
   const tab = liveTab ?? adopt.tab;
-  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine };
+  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}) };
   const state1 = withWorker(withTask(state0, p.task, { title, tab, workers: prevTask?.workers ?? [] }), p.task, worker);
   saveState(state1);
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
@@ -333,6 +336,7 @@ function cmdResult(args: readonly string[]): void {
     const text = readFileSync(`${dir}/${found}`, "utf8");
     try { JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${dir}/${found}`); }
     process.stdout.write(text.endsWith("\n") ? text : text + "\n");
+    readonlyCheck(task, roleName, w);
     return;
   }
   const path = `${dir}/${w ? resultName(task, roleName, w.attempt) : `${task}-${roleName}-<轮次>.json`}`;
@@ -341,6 +345,27 @@ function cmdResult(args: readonly string[]): void {
     ? `它写到了 ${w.machine} 本地的同名路径。让它补写：hc send ${w.address} "${task} 指令: 结果文件要用 hc file write --on <协调者机器> 写回协调者机器，见 REPORT"`
     : "worker 还没写；hc read 看它的屏幕";
   throw new Exit(1, `结果文件不在本机：${path}\n${hint}`);
+}
+
+/** 只读角色交了结果，看它的目录还是不是起跑时的样子。结果文件已经打出来了，对不上就带清单退出 4。 */
+function readonlyCheck(task: string, role: string, w: Worker | undefined): void {
+  if (!w?.snapshot) return;
+  let after: Snapshot;
+  try {
+    after = snapshotAt(placeFor(loadConfig(repoRoot()), HOME, w.machine), w.worktree);
+  } catch (e) {
+    throw new Exit(4, [`任务 ${task} 的 ${role} 是只读角色，但它的目录现在读不了，没法核对它改没改东西，这份结论先别用。`, `目录：${w.worktree}`, `原因：${e instanceof Error ? e.message : String(e)}`].join("\n"));
+  }
+  const diff = diffSnapshots(w.snapshot, after);
+  if (!diff) return;
+  throw new Exit(4, [
+    `任务 ${task} 的 ${role} 是只读角色，但它的目录和起跑时不一样，这份结论先别用。`,
+    `目录：${w.worktree}`,
+    ...(diff.headFrom !== diff.headTo ? [`HEAD：${diff.headFrom} → ${diff.headTo}`] : []),
+    ...(diff.appeared.length > 0 ? [`跑的过程中新出现：${diff.appeared.join("、")}`] : []),
+    ...(diff.vanished.length > 0 ? [`起跑时有、现在没了：${diff.vanished.join("、")}`] : []),
+    "对照这份清单：是它改的，评审结论作废，在干净的检出上重评；改动落在仓库根目录的（调研直接跑在那里），拿去问用户，不要自己还原；是别人改的，结论照常用。",
+  ].join("\n"));
 }
 
 const USAGE = `orch：编排模式的固定步骤
@@ -353,16 +378,23 @@ const USAGE = `orch：编排模式的固定步骤
                                                 建 worktree、起 worker、命名、等就绪、发任务
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
-  orch result <run> <task> <role>               读这个角色最新一轮的结果文件；远程 worker 写错机器时指出来
+  orch result <run> <task> <role>               读这个角色最新一轮的结果文件；远程 worker 写错机器时指出来；
+                                                只读角色（read_only）改了目录时退出码 4，结论作废
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
 
-退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；64 参数错误`;
+退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
+        5 在 worker 里运行（worker 不向下派工）；64 参数错误`;
 
 const COMMANDS: Record<string, (args: readonly string[]) => void> = {
   config: cmdConfig, init: cmdInit, mode: cmdMode, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,
 };
 
-export function main(argv: readonly string[]): number {
+export function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): number {
+  const refused = workerRefusal(env);
+  if (refused) {
+    process.stderr.write(`orch: ${refused}\n`);
+    return 5;
+  }
   const [cmd, ...rest] = argv;
   const fn = cmd ? COMMANDS[cmd] : undefined;
   if (!fn) { process.stdout.write(USAGE + "\n"); return cmd && cmd !== "help" && cmd !== "--help" ? 64 : 0; }

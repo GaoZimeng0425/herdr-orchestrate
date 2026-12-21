@@ -10,6 +10,7 @@
 #   model            模型（不写就用 defaults.model）：Claude Code 的别名（opus / sonnet / haiku 等）或完整模型名
 #   effort           effort 档位（不写就用 defaults.effort）：low / medium / high / xhigh / max
 #   worktree         branch：在任务分支上建 worktree；detached：检出到 --sha 的独立 worktree；none：直接在仓库根目录
+#   read_only       true 时 orch 在起 worker 前记下它目录的样子，orch result 时比对，有改动就退出码 4。给不该改任何东西的角色用
 #
 # 模型和 effort 按角色定，依据是出错以后谁来兜底、兜底多贵：
 #   没人兜底（评审），或最费推理的找根因（修复）—— opus + high。
@@ -58,6 +59,7 @@ rules = "reviewer"
 skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-behavior-not-implementation", "principle-prove-it-works"]
 # command = "opencode --standalone --auto"   # 待修：opencode 不会提交 hc send 粘贴进去的多行消息
 worktree = "detached"
+read_only = true                           # 产出是结论，不该动代码；动了，orch result 会指出来
 model = "opus"                             # 最后一道关卡，漏掉的 blocker 没有别人兜
 effort = "high"
 
@@ -66,6 +68,7 @@ rules = "explorer"
 skills = ["how", "why"]
 optional_skills = ["explain"]
 worktree = "none"
+read_only = true
 model = "sonnet"                           # 只读调研，每条结论都带出处，协调者抽查得到
 effort = "medium"
 

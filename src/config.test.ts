@@ -23,6 +23,7 @@ rules = "reviewer"
 skills = ["blast-radius", "principle-prove-it-works"]
 command = "opencode --standalone --auto"
 worktree = "detached"
+read_only = true
 
 [explorer]
 rules = "explorer"
@@ -70,6 +71,21 @@ skills = ["code-review"]
   test("a bad effort value is an error", () => {
     expect(() => parseConfig(GLOBAL, '[defaults]\neffort = "ultra"')).toThrow("defaults.effort");
     expect(() => parseConfig(GLOBAL, '[explorer]\neffort = "low"')).not.toThrow();
+  });
+
+  // [策略:补测] 下面三条是实现之后补的
+  test("a role is read-only only when it says so", () => {
+    expect(parseConfig(GLOBAL, null).roles.implementer.read_only).toBe(false);
+    expect(parseConfig(GLOBAL, null).roles.reviewer.read_only).toBe(true);
+  });
+
+  test("a project file turns read_only on or off for one role", () => {
+    expect(parseConfig(GLOBAL, '[explorer]\nread_only = true').roles.explorer.read_only).toBe(true);
+    expect(parseConfig(GLOBAL, "[reviewer]\nread_only = false").roles.reviewer.read_only).toBe(false);
+  });
+
+  test("read_only must be true or false", () => {
+    expect(() => parseConfig(GLOBAL, '[reviewer]\nread_only = "yes"')).toThrow("reviewer.read_only");
   });
 
   test("a project file can add a new role that names its rules", () => {
