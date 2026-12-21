@@ -1,12 +1,12 @@
 # 落地与清理
 
-## stack（默认）
+## stack（plan 级别；auto 级别的默认）
 
 - 每个 verified 任务的分支原样保留，不合并。
 - 有依赖的任务：下游分支基于上游分支创建，交付时按依赖顺序列出。
 - 交付清单：每个分支、head SHA、ledger 里的结论、证据路径。用户自己检查和合并。
 
-## full（用户明确授权合并）
+## full（bypass 级别；auto 级别下用户明确授权时）
 
 - 只合并 ledger 里结论有效的分支：head SHA 和结论记录的一致。
 - 合并前把分支 rebase 到最新主线，有了新 SHA 就重新评审。rebase 有冲突时，派原 implementer 解决，不自己改。

@@ -61,6 +61,12 @@ skills = ["code-review"]
     expect(() => parseConfig(GLOBAL, '[defaults]\nlanding = "yolo"')).toThrow("landing");
   });
 
+  test("the default level is optional and checked when given", () => {
+    expect(parseConfig(GLOBAL, null).defaults.mode).toBeUndefined();
+    expect(parseConfig(GLOBAL, '[defaults]\nmode = "plan"').defaults.mode).toBe("plan");
+    expect(() => parseConfig(GLOBAL, '[defaults]\nmode = "manual"')).toThrow("defaults.mode");
+  });
+
   test("a bad effort value is an error", () => {
     expect(() => parseConfig(GLOBAL, '[defaults]\neffort = "ultra"')).toThrow("defaults.effort");
     expect(() => parseConfig(GLOBAL, '[explorer]\neffort = "low"')).not.toThrow();

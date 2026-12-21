@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import type { RunMode } from "./mode";
 
 export interface Worker {
   readonly role: string;
@@ -22,6 +23,8 @@ export interface RunState {
   readonly repo: string;
   readonly space: string;
   readonly coordinator: string;
+  /** 旧账本没有这一项 */
+  readonly mode?: RunMode;
   readonly tasks: Readonly<Record<string, TaskState>>;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fill, terminalName, tabTitle, paneTitle } from "./naming";
+import { fill, terminalName, tabTitle, paneTitle, coordinatorTitle } from "./naming";
 
 describe("fill", () => {
   test("replaces every placeholder", () => {
@@ -33,6 +33,12 @@ describe("tabTitle", () => {
   test("done and failed stages attach as marks", () => {
     expect(tabTitle("A", "登录接口", "done")).toBe("A 登录接口 ✓");
     expect(tabTitle("A", "登录接口", "failed")).toBe("A 登录接口 ✗");
+  });
+});
+
+describe("coordinatorTitle", () => {
+  test("shows the run and its current level", () => {
+    expect(coordinatorTitle("login", "auto")).toBe("编排 · login · auto");
   });
 });
 

@@ -28,6 +28,10 @@ export function tabTitle(task: string, title: string, stage: string): string {
   return `${task} ${title} · ${stage}`;
 }
 
+export function coordinatorTitle(run: string, mode: string): string {
+  return `编排 · ${run} · ${mode}`;
+}
+
 export function paneTitle(role: string, attempt: number): string {
   const label = ROLE_LABELS[role] ?? role;
   return attempt > 1 ? `${label} #${attempt}` : label;

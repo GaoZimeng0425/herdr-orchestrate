@@ -30,7 +30,8 @@
 [defaults]
 max_parallel = 4
 max_attempts = 3                           # 同一任务连续失败几次就熔断
-landing = "stack"                          # stack：用户合并；full：评审通过后由协调者合并（需用户授权）
+landing = "stack"                          # auto 级别下的落地方式。stack：用户合并；full：评审通过后由协调者合并（需用户授权）。plan 固定 stack，bypass 固定 full
+# mode = "auto"                            # 编排级别 plan / auto / bypass，见 references/modes.md。不写时协调者在定框时问用户
 worktree_dir = "../{repo}-{task}"          # 占位符：{repo} {task} {run} {role}
 branch = "orch/{run}/{task}"
 command = "claude-login --model {model} --effort {effort}"   # 占位符换成该角色的 model / effort，自动带引号

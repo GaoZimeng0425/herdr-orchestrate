@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } fr
 import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { parseConfig, resolveRole, resolveSkills, type Config } from "./config";
-import { fill, terminalName, tabTitle, paneTitle } from "./naming";
+import { fill, terminalName, tabTitle, paneTitle, coordinatorTitle } from "./naming";
+import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
 import { readiness, launchArgv, type TerminalInfo } from "./ready";
@@ -117,27 +118,49 @@ function skillsAt(place: Place, names: readonly string[]) {
   return resolveSkills(names, place.repo, place.home, existingFiles(place, candidates));
 }
 
+function runModeArg(pick: () => RunMode | undefined): RunMode | undefined {
+  try {
+    return pick();
+  } catch (e) {
+    throw new Exit(64, e instanceof Error ? e.message : String(e));
+  }
+}
+
 function cmdInit(args: readonly string[]): void {
-  const { pos } = flags(args);
+  const { pos, opt } = flags(args);
   const runName = need(pos[0], "run 名");
   const repo = repoRoot();
   const cfg = loadConfig(repo);
   const dir = storeDir(repo, runName);
+  const prev = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : null;
+  const mode = runModeArg(() => pickRunMode(opt.mode?.[0], prev?.mode, cfg.defaults.mode));
+  if (!mode) throw new Exit(64, "缺少 --mode plan|auto|bypass：先在定框时问用户选哪一级（见 references/modes.md）");
   mkdirSync(`${dir}/briefs`, { recursive: true });
   mkdirSync(`${dir}/results`, { recursive: true });
   const exclude = `${must(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])}/info/exclude`;
   const excludeText = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
   if (!excludeText.split("\n").includes(".orch/")) appendFileSync(exclude, (excludeText.endsWith("\n") || !excludeText ? "" : "\n") + ".orch/\n");
-  ensureFile(`${dir}/standing.md`, `1. 落地方式 ${cfg.defaults.landing}：worker 只提交到自己的分支，不 push、不合并、不删 worktree。\n2. 只改 brief 的 SCOPE 允许的路径。\n`);
+  ensureFile(`${dir}/standing.md`, "1. worker 只提交到自己的分支，不 push、不合并、不删 worktree；落地由协调者负责。\n2. 只改 brief 的 SCOPE 允许的路径。\n");
   ensureFile(`${dir}/units.tsv`, "id\ttitle\trole\tdeps\tstate\tbranch\tworktree\tterminal\tattempts\tbrief\n");
   ensureFile(`${dir}/ledger.tsv`, "task\tbranch\thead_sha\tverdict\tby\tevidence\n");
   ensureFile(`${dir}/gates.md`, "# 待拍板\n");
   const coordinator = coordinatorAddress();
   const home = findHome(coordinator);
-  const prev = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : null;
-  saveState({ run: runName, repo, space: home.space, coordinator, tasks: prev?.tasks ?? {} });
-  const renamed = rename("tab", home.tab, `编排 · ${runName}`);
-  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, tabRenamed: renamed }) + "\n");
+  saveState({ run: runName, repo, space: home.space, coordinator, mode, tasks: prev?.tasks ?? {} });
+  const renamed = rename("tab", home.tab, coordinatorTitle(runName, mode));
+  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
+}
+
+/** 用户中途换级别：从下一个决定起按新级别，账本和协调者 tab 名同步改。 */
+function cmdMode(args: readonly string[]): void {
+  const { pos } = flags(args);
+  const [runName, value] = [need(pos[0], "run"), need(pos[1], "级别（plan / auto / bypass）")];
+  const repo = repoRoot();
+  const s = loadState(repo, runName);
+  const mode = runModeArg(() => parseRunMode(value));
+  saveState({ ...s, mode });
+  const renamed = rename("tab", findHome(s.coordinator).tab, coordinatorTitle(runName, mode));
+  process.stdout.write(JSON.stringify({ run: runName, from: s.mode ?? null, mode, landing: landingFor(mode, loadConfig(repo).defaults.landing), tabRenamed: renamed }) + "\n");
 }
 
 function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined): void {
@@ -317,7 +340,9 @@ function cmdResult(args: readonly string[]): void {
 const USAGE = `orch：编排模式的固定步骤
 
   orch config                                   合并并校验配置，解析 skill 路径
-  orch init <run>                               建账本，定位空间，给协调者 tab 改名
+  orch init <run> --mode <plan|auto|bypass>     建账本，定位空间，记下级别，给协调者 tab 改名
+                                                （配置里有 defaults.mode、或账本里已有级别时可省略 --mode）
+  orch mode <run> <plan|auto|bypass>            中途换级别
   orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>]
                                                 建 worktree、起 worker、命名、等就绪、发任务
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
@@ -328,7 +353,7 @@ const USAGE = `orch：编排模式的固定步骤
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；64 参数错误`;
 
 const COMMANDS: Record<string, (args: readonly string[]) => void> = {
-  config: cmdConfig, init: cmdInit, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,
+  config: cmdConfig, init: cmdInit, mode: cmdMode, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,
 };
 
 export function main(argv: readonly string[]): number {

@@ -5,7 +5,9 @@ description: 编排模式：协调者把一批任务派给 hc 起的 worker agen
 
 # 编排模式
 
-你是**协调者**：写 brief、收结果、做决定、记账。代码一律由 worker 写，冲突、修复也作为新任务派出去。
+你是**协调者**：写 brief、收结果、做决定、记账。代码一律由 worker 写，冲突、修复也作为新任务派出去。例外：一两行、不用调研的小改（改一个常量、一处样式），你直接在本会话改并按项目流程交付，不为它起 worker。
+
+**级别**：每次编排有一个级别（plan / auto / bypass），决定哪些事停下来等用户、哪些你自己定。下文凡说「问用户」「等用户」，都先按 `<R>/references/modes.md` 看当前级别该不该问。
 worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 退出时通知你，它用 `hc send` 回报。
 
 固定步骤都由 `orch` 命令完成（`orch` 不带参数可以看用法），你负责判断。hc 的其他用法以 `hc --skill` 为准。下文 `<R>` 指本 skill 目录 `~/.agents/skills/orchestrate`。
@@ -17,15 +19,16 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 - 写出**完成条件**，要能数：「5 个任务全部 verified，且按落地方式交付」。
 - 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）。
 - 一个 agent 在本会话里就能做完的，**不编排**：告诉用户，直接做。
-- 定落地方式：`stack`（默认，你交一串 verified 分支，用户合并）或 `full`（用户明确授权合并）。见 `<R>/references/landing.md`。
-- 把框架讲给用户，**停下等用户说开始**。
+- 定级别：配置里没有 `defaults.mode` 时，问用户这一个问题「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
+- 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（评审通过就合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。
+- 把框架讲给用户。plan、auto **停下等用户说开始**；bypass 讲完直接开始。
 
-完成标准：用户明确说了开始。
+完成标准：用户明确说了开始，或级别是 bypass。
 
 ### 2. 布置
 
 1. 在仓库根运行 `orch config`：合并全局 `<R>/roles.toml` 和项目 `.orch.toml`，校验，解析每个角色的 skill 路径。**非零退出就停下，把报错告诉用户**，不绕过。
-2. `orch init <run>`：建账本 `.orch/<run>/`，定位你所在的空间，把你的 tab 改名为 `编排 · <run>`。
+2. `orch init <run> --mode <级别>`：建账本 `.orch/<run>/`，定位你所在的空间，记下级别，把你的 tab 改名为 `编排 · <run> · <级别>`。用户中途换级别时运行 `orch mode <run> <级别>`。
 3. 按 `<R>/references/store.md` 补全 `standing.md` 和 `units.tsv`。
 
 完成标准：`orch config` 退出码 0，`orch init` 成功，standing.md 写进了本次的约束，units.tsv 列出全部任务。
@@ -41,14 +44,14 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 循环，直到完成条件满足：
 
-1. **补位**：把依赖已满足的任务用 `orch spawn` 起起来，在跑的 worker 总数不超过 `max_parallel`；配了另一台机器时可以 `--on <机器>` 分过去，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。
+1. **补位**：把依赖已满足的任务用 `orch spawn` 起起来，在跑的 worker 总数不超过 `max_parallel`；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。
 2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
    - worker 回报完成：`orch result <run> <task> <role>` 读结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器时它会指出来）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`；评审通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`；评审有问题 → 把清单写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。
-   - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，能从任务说明推出答案就回答，推不出就问用户。**不替用户确认任何事**。
+   - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，按当前级别处理（modes.md）：plan 一律转给用户，auto 推不出才问，bypass 自己答并记下。**不替用户确认任何对外或不可逆的事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
 4. 状态变化时用 `orch stage` 改 tab 名；熔断用 `orch stage <run> <task> failed`。改名失败只记一笔，不影响推进。
-5. 一个事件处理完，用一行告诉用户：计数、变化、待拍板事项。
+5. 一个事件处理完，用一行告诉用户：计数、变化、待拍板事项。级别只决定要不要等用户回话，不决定说不说。
 
 不要轮询、不要写等待循环、不要当场细看 diff：要看就派 reviewer。
 
@@ -67,6 +70,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 | 什么时候 | 读哪个 |
 |---|---|
+| 定级别、换级别；拿不准某件事该不该问用户 | `<R>/references/modes.md` |
 | 写 brief、起 worker | `<R>/references/brief.md` |
 | 起 worker、`orch spawn` 没成功、窗口命名 | `<R>/references/window.md` |
 | 给 worker 发消息、等 worker、回答 worker 的提问、认一条通知是什么 | `<R>/references/protocol.md` |

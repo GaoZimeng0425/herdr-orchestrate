@@ -1,4 +1,5 @@
 import { fill } from "./naming";
+import { RUN_MODES, type RunMode } from "./mode";
 
 export type Landing = "stack" | "full";
 export type WorktreeMode = "branch" | "detached" | "none";
@@ -18,6 +19,8 @@ export interface Defaults extends Dials {
   readonly worktree_dir: string;
   readonly branch: string;
   readonly command: string;
+  /** 不写时由协调者在定框时问用户 */
+  readonly mode?: RunMode;
 }
 
 export interface Role extends Dials {
@@ -46,7 +49,7 @@ export interface Config {
 
 type Table = Record<string, unknown>;
 
-const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command", "model", "effort"];
+const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
 const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort"];
 const COORDINATOR_KEYS = ["skills", "optional_skills"];
 const MACHINE_KEYS = ["repo", "space", "coordinator", "max_parallel", "shell"];
@@ -116,6 +119,7 @@ function parseDefaults(t: Table): Defaults {
     worktree_dir: str(t, "worktree_dir", "defaults"),
     branch: str(t, "branch", "defaults"),
     command: str(t, "command", "defaults"),
+    mode: t.mode === undefined ? undefined : oneOf(t, "mode", "defaults", RUN_MODES),
     ...parseDials(t, "defaults"),
   };
 }
