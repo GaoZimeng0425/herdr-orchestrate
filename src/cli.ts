@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { parseConfig, resolveRole, resolveSkills, type Config } from "./config";
 import { fill, terminalName, tabTitle, paneTitle, coordinatorTitle } from "./naming";
 import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
+import { foreignResultPaths, pickResult, resultName } from "./results";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
 import { readiness, launchArgv, type TerminalInfo } from "./ready";
@@ -144,6 +145,7 @@ function cmdInit(args: readonly string[]): void {
   ensureFile(`${dir}/units.tsv`, "id\ttitle\trole\tdeps\tstate\tbranch\tworktree\tterminal\tattempts\tbrief\n");
   ensureFile(`${dir}/ledger.tsv`, "task\tbranch\thead_sha\tverdict\tby\tevidence\n");
   ensureFile(`${dir}/gates.md`, "# 待拍板\n");
+  ensureFile(`${dir}/followups.md`, "# 留到收尾修的 minor\n");
   const coordinator = coordinatorAddress();
   const home = findHome(coordinator);
   saveState({ run: runName, repo, space: home.space, coordinator, mode, tasks: prev?.tasks ?? {} });
@@ -207,7 +209,7 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
     rules,
     skills,
     brief: readFileSync(briefPath, "utf8"),
-    reportPath: `${storeDir(s.repo, s.run)}/results/${task}-${w.role}.json`,
+    reportPath: `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`,
     coordinator: replyAddress(s.coordinator, via),
     standing: readFileSync(`${storeDir(s.repo, s.run)}/standing.md`, "utf8"),
   });
@@ -235,6 +237,8 @@ function prepare(args: readonly string[]) {
   if (!existsSync(rulesPath)) throw new Exit(1, `守则文件不存在：${rulesPath}`);
   const briefPath = resolve(need(opt.brief?.[0], "--brief <文件>"));
   if (!existsSync(briefPath)) throw new Exit(1, `brief 文件不存在：${briefPath}`);
+  const foreign = foreignResultPaths(readFileSync(briefPath, "utf8"));
+  if (foreign.length > 0) throw new Exit(1, `brief 里自己写了结果文件路径：${foreign.join(", ")}。结果路径由 orch 写进 REPORT 段（按轮次分开），从 brief 里删掉它`);
   return { runName, task, roleName, repo, cfg, role, state, prevTask, place, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt };
 }
 
@@ -322,14 +326,16 @@ function cmdResult(args: readonly string[]): void {
   const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
   const repo = repoRoot();
   const s = loadState(repo, runName);
-  const path = `${storeDir(repo, runName)}/results/${task}-${roleName}.json`;
-  if (existsSync(path)) {
-    const text = readFileSync(path, "utf8");
-    try { JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${path}`); }
+  const dir = `${storeDir(repo, runName)}/results`;
+  const w = [...(s.tasks[task]?.workers ?? [])].reverse().find((x) => x.role === roleName);
+  const found = pickResult(task, roleName, w?.attempt, existsSync(dir) ? readdirSync(dir) : []);
+  if (found) {
+    const text = readFileSync(`${dir}/${found}`, "utf8");
+    try { JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${dir}/${found}`); }
     process.stdout.write(text.endsWith("\n") ? text : text + "\n");
     return;
   }
-  const w = [...(s.tasks[task]?.workers ?? [])].reverse().find((x) => x.role === roleName);
+  const path = `${dir}/${w ? resultName(task, roleName, w.attempt) : `${task}-${roleName}-<轮次>.json`}`;
   const strayAt = w?.machine && runAt(placeFor(loadConfig(repo), repo, HOME, w.machine), ["test", "-f", path]).code === 0;
   const hint = strayAt
     ? `它写到了 ${w.machine} 本地的同名路径。让它补写：hc send ${w.address} "${task} 指令: 结果文件要用 hc file write --on <协调者机器> 写回协调者机器，见 REPORT"`
@@ -347,7 +353,7 @@ const USAGE = `orch：编排模式的固定步骤
                                                 建 worktree、起 worker、命名、等就绪、发任务
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
-  orch result <run> <task> <role>               读结果文件；远程 worker 写错机器时指出来
+  orch result <run> <task> <role>               读这个角色最新一轮的结果文件；远程 worker 写错机器时指出来
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；64 参数错误`;

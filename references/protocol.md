@@ -7,7 +7,7 @@
 | 方向 | 放哪 | 写什么 |
 |---|---|---|
 | 协调者 → worker | `briefs/<task>-*.md` | 起 worker 的 brief，以及之后发给它的追加内容 |
-| worker → 协调者 | `results/<task>-<role>.json`，及同目录的 `.md` | 结果文件是正式产出；调研报告、要长说明的问题写 `.md` |
+| worker → 协调者 | `results/<task>-<role>-<n>.json`（n 是这个角色第几次起 worker，orch 写进 REPORT 段），及同目录的 `.md` | 结果文件是正式产出；调研报告、要长说明的问题写 `.md` |
 | 任何一方 → 对方 | `hc send <地址> "<一行>"` | 只做通知：标签、一句话、文件在哪 |
 
 - worker 在另一台机器时，它的地址形如 `<机器>/t7`；文件都在协调者这台，它用 `hc file write/read --on <协调者机器>` 读写（orch 已写进它的 REPORT），你照常读写本机路径。
@@ -40,7 +40,7 @@ worker → 协调者，kind 对应结果文件的 outcome：
 
 ## 提问
 
-- **worker**：问题写进结果文件的 `questions`，要长说明另写 `results/<task>-<role>-q<n>.md`。写清四件事：选项、做错了用户会看到什么、你的倾向、谁来定（协调者还是用户）。outcome 填 `blocked`，发 `<task> blocked: <一句话>`，停下等。
+- **worker**：先按守则分档，只有会改变范围、用户可见行为或验收标准、或涉及不可逆操作的才问；能查到的事实自己查，小决定自己定并写进 `deviations`。要问的写进结果文件的 `questions`，要长说明另写 `results/<task>-<role>-q<n>.md`。写清五件事：选项、做错了用户会看到什么、你的倾向、没人回答时的默认做法、谁来定（协调者还是用户）。outcome 填 `blocked`，发 `<task> blocked: <一句话>`，停下等。
 - **协调者**：自己能定的，写 answer 文件发回去。要用户定的写进 `gates.md`（格式见 store.md），该任务挂着，用户定了再转达。什么该问用户见 failure.md。不替用户确认任何事。
 
 ## 等

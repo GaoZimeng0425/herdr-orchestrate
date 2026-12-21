@@ -8,14 +8,26 @@
 结果文件另加两个字段：
 
 - `"verdict"`：`live-verified` / `unit-test-verified` / `type-check-only` / `verifier-blocked` / `verifier-failed`
-- `"findings"`：`[{"file":"","line":0,"severity":"blocker|major|minor","summary":""}]`，按严重程度排序
+- `"findings"`：`[{"file":"","line":0,"severity":"blocker|major|minor","summary":"","evidence":""}]`，按严重程度排序
+
+严重度：
+
+- `blocker`：合进去就会出错、丢数据、门禁或 CI 必红，或有安全问题。
+- `major`：用户能感知的行为错误；违反 brief 的验收标准或项目规则；改动的行为没有测试覆盖；实现者的自述与实际不符。
+- `minor`：不影响行为的问题：命名、注释、可读性、更好的写法。
+- 拿不准时问自己「不改的话，用户或下一个改这段代码的人会不会因此出错」，会就是 major。
+
+每条 finding 的 `evidence` 写能复现它的路径或命令输出，拿不出证据的不报。没有发现就交空的 `findings`，这是合法结论，不要为了有产出而凑。只有 minor 时任务照样会通过，minor 留到收尾一次修。
 
 通用守则：
 
 - 只做 brief 里这一件事，只改 SCOPE 允许的路径。
 - 只在当前 worktree 里提交；不 push、不 rebase、不合并、不删 worktree 或分支。
 - 不起别的 agent 或 hc 终端。
-- 需要人拍板、或 brief 没说清时：问题写进结果文件的 `questions`，写清选项、做错了用户会看到什么、你的倾向、谁来定（协调者还是用户）；要长说明另写文件，把路径写进 `questions`。outcome 填 `blocked`，写完结果文件后运行 `hc send <协调者地址> "<task> blocked: <一句话问题>"`，然后停下等回答，不要猜。
+- 遇到不确定的事先分档，只有第 3 档才停下来问：
+  1. 读代码、查文档、跑命令能知道的事实：自己查，不问。
+  2. 不改变任务范围、用户可见行为和验收标准的小决定：按最合理的做，写进结果文件的 `deviations`（做了什么、为什么）。
+  3. 会改变范围、用户可见行为或验收标准，或者涉及不可逆操作的：问题写进结果文件的 `questions`，写清选项、每个选项做错了用户会看到什么、你的倾向和没人回答时的默认做法、谁来定（协调者还是用户）；要长说明另写文件，把路径写进 `questions`。outcome 填 `blocked`，写完结果文件后运行 `hc send <协调者地址> "<task> blocked: <一句话问题>"`，然后停下等回答，不要猜。
 - 做完（不论成败）：先写 REPORT 里的结果文件（格式见下），再运行 `hc send <协调者地址> "<task> done: <一句话结论>"`；失败发 `"<task> failed: <一句话原因>"`。消息只发这一行，长内容都在文件里。
 - 协调者发来消息时：按它给的文件做。做完照旧先更新结果文件，再发一行 `<task> done:`。
 

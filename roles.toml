@@ -40,7 +40,7 @@ effort = "high"
 
 [implementer]
 rules = "implementer"
-skills = ["ub-mode"]
+skills = ["ub-mode", "principle-prove-it-works", "principle-test-behavior-not-implementation"]   # 后两条：自述要有实跑证据，评审会复跑
 optional_skills = ["architect", "typescript-best-practices"]
 worktree = "branch"
 model = "opus"                             # 没人盯着、只凭 brief 干活，模型不降
@@ -48,7 +48,7 @@ effort = "medium"                          # 有评审兜底，用模型默认�
 
 [fixer]
 rules = "fixer"
-skills = ["ub-mode", "regression-test"]
+skills = ["ub-mode", "regression-test", "principle-prove-it-works", "principle-test-behavior-not-implementation"]
 worktree = "branch"
 model = "opus"                             # 找根因靠推理，弱模型容易只修掉表面症状
 effort = "high"

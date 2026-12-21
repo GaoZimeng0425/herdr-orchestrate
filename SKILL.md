@@ -47,7 +47,11 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 1. **补位**：把依赖已满足的任务用 `orch spawn` 起起来，在跑的 worker 总数不超过 `max_parallel`；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。
 2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
-   - worker 回报完成：`orch result <run> <task> <role>` 读结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器时它会指出来）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`；评审通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`；评审有问题 → 把清单写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。
+   - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器时它会指出来）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`。
+   - 评审回来先**裁定**，按 findings 的严重度：
+     - 有 blocker 或 major → 把这些条目写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。同一份 fix 里不夹 minor。
+     - 只有 minor，或零发现 → 按通过处理：`ledger.tsv` 记结论，`orch stage <run> <task> done`；minor 原样抄进 `followups.md`，留到收尾一次修，不为它再起评审。
+     - 你认为某条严重度标错了（major 其实不影响行为，或 minor 其实会出错），按级别：plan 写进 `gates.md` 问用户，auto、bypass 自己改判并记进 `decisions.tsv`。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，按当前级别处理（modes.md）：plan 一律转给用户，auto 推不出才问，bypass 自己答并记下。**不替用户确认任何对外或不可逆的事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
 4. 状态变化时用 `orch stage` 改 tab 名；熔断用 `orch stage <run> <task> failed`。改名失败只记一笔，不影响推进。
@@ -62,6 +66,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 ### 6. 收尾
 
 - `units.tsv` 里每个任务都到终态（landed / verified / failed / abandoned），每个起过的终端都有交代。
+- 清理 minor：全部任务 verified 后，`followups.md` 里有条目，就按任务分组派 implementer 一次修完（任务分支还在的在原分支上修，已合并的基于主线新开一个任务），每组只评一次。修不修：`standing.md` 写了「minor 必修」就必修；否则 plan 问用户，auto、bypass 自己判断值不值得，修与不修都列进汇报。
 - 在真实产物上核对完成条件（跑一遍测试、看分支），不靠 worker 的自述。
 - 清理：`orch clean <run>`。它关掉本次起的 worker、删掉干净的 worktree；有未提交改动的会列出来并退出码 1，这些拿去问用户。
 - 向用户汇报：完成条件和计数、每个任务的结论与证据、放弃了什么及原因、待拍板事项、账本路径。
