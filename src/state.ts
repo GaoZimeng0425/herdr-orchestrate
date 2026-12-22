@@ -19,6 +19,8 @@ export interface Worker {
   readonly machine?: string;
   /** 只读角色（roles.toml 的 read_only）起跑时的目录快照 */
   readonly snapshot?: Snapshot;
+  /** 给了 --sha 的角色检出的提交和它的 tree；orch result 靠它认出「修了又绕回原样」 */
+  readonly reviewed?: { readonly sha: string; readonly tree: string };
 }
 
 export interface TaskState {

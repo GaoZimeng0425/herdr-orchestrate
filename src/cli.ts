@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
-import { parseConfig, resolveRole, resolveSkills, type Config } from "./config";
+import { parseConfig, parseEffort, resolveRole, resolveSkills, type Config } from "./config";
 import { fill, terminalName, tabTitle, paneTitle, coordinatorTitle } from "./naming";
 import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
 import { foreignResultPaths, pickResult, resultName } from "./results";
-import { judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
+import { fixFingerprint, judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
+import { detectLoop, type Round } from "./loop";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
 import { readiness, launchArgv, workerRefusal, type TerminalInfo } from "./ready";
@@ -228,7 +229,8 @@ function prepare(args: readonly string[]) {
   const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
   const repo = repoRoot();
   const cfg = loadConfig(repo);
-  const role = resolveRole(cfg, roleName);
+  // --model / --effort 只换这一个 worker（比如修复打转后给接手的升一档），不改配置文件
+  const role = resolveRole(cfg, roleName, { model: opt.model?.[0], effort: opt.effort?.[0] === undefined ? undefined : parseEffort(opt.effort[0]) });
   const state = loadState(repo, runName);
   const prevTask = state.tasks[task];
   // 同一任务的评审、修复默认跟着上一个 worker 的机器：评审要看得到实现者的分支
@@ -248,6 +250,11 @@ function prepare(args: readonly string[]) {
 function cmdSpawn(args: readonly string[]): void {
   const p = prepare(args);
   const { state: state0, prevTask, place } = p;
+  // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
+  const reviewedTimes = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
+  if (p.role.rules === "reviewer" && reviewedTimes >= p.cfg.defaults.max_review_rounds) {
+    throw new Exit(1, `任务 ${p.task} 已经评审了 ${reviewedTimes} 轮，到了 max_review_rounds，不再起评审。剩下的要修的条目由你逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户`);
+  }
   const title = p.opt.title?.[0] ?? prevTask?.title ?? need(undefined, "--title <任务短名>（第一次起这个任务时必填）");
   const attempt = (prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0) + 1;
   const vars = { repo: basename(p.repo), task: p.task, run: p.runName, role: p.roleName };
@@ -255,6 +262,9 @@ function cmdSpawn(args: readonly string[]): void {
   const dir = p.role.worktree === "none" ? place.repo
     : p.role.worktree === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
     : baseDir;
+  // 给了 --sha 的（评审）记下那个提交和它的 tree，orch result 用它认出「修了又绕回原样」。
+  // 放在建 worktree 之前：查不到就直接报错，不留下一个空 worktree
+  const reviewed = p.opt.sha?.[0] ? reviewedAt(place, p.opt.sha[0]) : undefined;
   makeWorktree(place, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
   // 只读角色的目录快照要在 worker 起来之前拍，它才是「起跑时的样子」
   const snapshot = p.role.read_only ? snapshotAt(place, dir) : undefined;
@@ -270,7 +280,7 @@ function cmdSpawn(args: readonly string[]): void {
     "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
   const adopt = adoptIds(launched.address);
   const tab = liveTab ?? adopt.tab;
-  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}) };
+  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(reviewed ? { reviewed } : {}) };
   const state1 = withWorker(withTask(state0, p.task, { title, tab, workers: prevTask?.workers ?? [] }), p.task, worker);
   saveState(state1);
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
@@ -348,7 +358,11 @@ function cmdResult(args: readonly string[]): void {
     }
     process.stdout.write(text.endsWith("\n") ? text : text + "\n");
     readonlyCheck(task, roleName, w);
-    if (review && typeof review !== "string") printReview(review, task, found);
+    if (review && typeof review !== "string") {
+      printReview(review, task, found);
+      // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法
+      if (review.judgement === "fix") fixLoopCheck(s, task, roleName, review, dir);
+    }
     return;
   }
   const path = `${dir}/${w ? resultName(task, roleName, w.attempt) : `${task}-${roleName}-<轮次>.json`}`;
@@ -380,6 +394,40 @@ function readonlyCheck(task: string, role: string, w: Worker | undefined): void 
   ].join("\n"));
 }
 
+/** 给了 --sha 的 worker 要检出什么：提交和它的 tree。在仓库里查，不依赖 worktree；一次调用取完（远程每次 hc exec 都是一个来回）。 */
+function reviewedAt(place: Place, sha: string): { readonly sha: string; readonly tree: string } {
+  const [commit, tree] = mustAt(place, ["git", "-C", place.repo, "rev-parse", `${sha}^{commit}`, `${sha}^{tree}`]).split("\n");
+  return { sha: commit ?? "", tree: tree ?? "" };
+}
+
+/** 之前某一轮要修的条目的指纹。那一轮没有结果文件、格式不对、或者结论不是要修，就是空：空的不参与比较。 */
+function earlierFingerprint(task: string, role: string, attempt: number, dir: string): string {
+  const path = `${dir}/${resultName(task, role, attempt)}`;
+  if (!existsSync(path)) return "";
+  try {
+    const earlier = judgeReview(JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>);
+    return typeof earlier === "string" || earlier.judgement !== "fix" ? "" : fixFingerprint(earlier);
+  } catch {
+    return "";
+  }
+}
+
+/** 要修的结论出来后看两件事：是不是在打转，是不是到了轮数上限。是就退出 6，协调者按 failure.md 的「修复循环」换做法。 */
+function fixLoopCheck(s: RunState, task: string, roleName: string, review: Review, dir: string): void {
+  const rounds = (s.tasks[task]?.workers ?? []).filter((w) => w.role === roleName).sort((a, b) => a.attempt - b.attempt);
+  const round = rounds.at(-1)?.attempt ?? rounds.length;
+  const loop = detectLoop(
+    rounds.slice(0, -1).map((w): Round => ({ tree: w.reviewed?.tree ?? "", fingerprint: earlierFingerprint(task, roleName, w.attempt, dir) })),
+    { tree: rounds.at(-1)?.reviewed?.tree ?? "", fingerprint: fixFingerprint(review) },
+  );
+  if (round >= loadConfig(repoRoot()).defaults.max_review_rounds) {
+    throw new Exit(6, `任务 ${task} 评审到上限了：这是第 ${round} 轮，max_review_rounds 就是这么多。不再派修复。剩下的要修的条目逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户`);
+  }
+  const escalate = "不要再照常派一轮修复。写一份新 brief，带上原 worker 试过什么、评审仍然要求的条目，起一个新 worker，模型升一档（orch spawn --model）；见 references/failure.md 的「修复循环」";
+  if (loop?.kind === "oscillation") throw new Exit(6, `任务 ${task} 在打转：第 ${round} 轮的代码和第 ${loop.round} 轮完全一样，修了又绕回原样。${escalate}`);
+  if (loop?.kind === "stagnation") throw new Exit(6, `任务 ${task} 在打转：第 ${round} 轮要修的条目和第 ${loop.round} 轮一模一样，连续两轮没动。${escalate}`);
+}
+
 /** 评审结果后面跟一段 orch 的核对。协调者照这段行动：结论、要修的条目、留到收尾的 minor 都在这里，不用回去数 findings。 */
 function printReview(review: Review, task: string, file: string): void {
   const count = (sev: string) => [...review.fix, ...review.minor].filter((f) => f.severity === sev).length;
@@ -399,17 +447,19 @@ const USAGE = `orch：编排模式的固定步骤
   orch init <run> --mode <plan|auto|bypass>     建账本，定位空间，记下级别，给协调者 tab 改名
                                                 （配置里有 defaults.mode、或账本里已有级别时可省略 --mode）
   orch mode <run> <plan|auto|bypass>            中途换级别
-  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>]
-                                                建 worktree、起 worker、命名、等就绪、发任务
+  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>]
+                                                建 worktree、起 worker、命名、等就绪、发任务；--model / --effort 只换这一个 worker；
+                                                评审轮数到了 max_review_rounds 就拒绝再起
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
   orch result <run> <task> <role>               读这个角色最新一轮的结果文件并核对格式；远程 worker 写错机器时指出来；
                                                 评审结果后面跟 orch 判的结论（通过 / 要修 / 结论不算数 / 没评成）；
-                                                只读角色（read_only）改了目录时退出码 4，结论作废
+                                                只读角色（read_only）改了目录时退出码 4，结论作废；
+                                                评审要修、而且在打转或到了轮数上限时退出码 6，照提示换做法
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
-        5 在 worker 里运行（worker 不向下派工）；64 参数错误`;
+        5 在 worker 里运行（worker 不向下派工）；6 修复在打转，或评审到了轮数上限；64 参数错误`;
 
 const COMMANDS: Record<string, (args: readonly string[]) => void> = {
   config: cmdConfig, init: cmdInit, mode: cmdMode, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,

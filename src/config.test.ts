@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { parseConfig, resolveRole, resolveSkills, requireMachine } from "./config";
+import { parseConfig, parseEffort, resolveRole, resolveSkills, requireMachine } from "./config";
 
 const GLOBAL = `
 [defaults]
 max_parallel = 4
 max_attempts = 3
+max_review_rounds = 5
 landing = "stack"
 worktree_dir = "../{repo}-{task}"
 branch = "orch/{run}/{task}"
@@ -127,6 +128,15 @@ describe("resolveRole", () => {
 
   test("a role's own command is used as it is", () => {
     expect(resolveRole(parseConfig(GLOBAL, null), "reviewer").command).toBe("opencode --standalone --auto");
+  });
+
+  test("one dispatch can override the model or effort for that worker only", () => {
+    const cfg = parseConfig(GLOBAL, null);
+    expect(resolveRole(cfg, "implementer", { model: "sonnet" }).command).toBe("claude-login --model 'sonnet' --effort 'high'");
+    expect(resolveRole(cfg, "explorer", { effort: "xhigh" }).command).toBe("claude-login --model 'sonnet' --effort 'xhigh'");
+    // 配置本身没动：下一次不带参数的派发还是原来的
+    expect(resolveRole(cfg, "implementer").command).toBe("claude-login --model 'opus' --effort 'high'");
+    expect(() => parseEffort("ultra")).toThrow("effort");
   });
 
   test("a command that uses {model} needs a model to be set", () => {

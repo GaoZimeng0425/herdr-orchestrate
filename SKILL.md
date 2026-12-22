@@ -48,9 +48,12 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
    - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`。
-   - 评审回来先**裁定**，按 findings 的严重度：
-     - 有 blocker 或 major → 把这些条目写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。同一份 fix 里不夹 minor。
-     - 只有 minor，或零发现 → 按通过处理：`ledger.tsv` 记结论，`orch stage <run> <task> done`；minor 原样抄进 `followups.md`，留到收尾一次修，不为它再起评审。
+   - 评审回来：`orch result <run> <task> reviewer` 原样打出结果文件，后面跟 orch 判的结论，照它行动：
+     - 要修 → 把它列的条目写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。同一份 fix 里不夹 minor；minor 按它列的行抄进 `followups.md`，留到收尾一次修。
+     - 通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`。它提醒了「只做了类型检查」的，按 brief 判断改没改行为：改了行为的要高于 type-check-only 才算 verified。
+     - 结论不算数 → 验证被环境挡住的，资源空出来后重评，不记成通过；评审者停下来问了的，写 answer 文件回答。
+     - 没评成 → 按 failure.md 处理这个评审者。
+     - 退出码 6（修复在打转，或评审到了轮数上限）→ 按 failure.md 的「修复循环」换做法，不要再照常派一轮修复。
      - 你认为某条严重度标错了（major 其实不影响行为，或 minor 其实会出错），按级别：plan 写进 `gates.md` 问用户，auto、bypass 自己改判并记进 `decisions.tsv`。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，按当前级别处理（modes.md）：plan 一律转给用户，auto 推不出才问，bypass 自己答并记下。**不替用户确认任何对外或不可逆的事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。

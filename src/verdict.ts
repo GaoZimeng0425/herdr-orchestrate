@@ -65,3 +65,8 @@ export function judgeReview(result: Record<string, unknown>): Review | string {
   if (depth === "type-check-only") return { judgement: "pass", why: "没有 blocker 和 major，但只做了类型检查。改行为的任务要高于 type-check-only 才算 verified，这一条 orch 判不了，按 brief 定", fix, minor };
   return { judgement: "pass", why: "没有 blocker 和 major。ledger.tsv 记结论，orch stage <task> done", fix, minor };
 }
+
+/** 要修的条目的指纹：位置和一句话，不看大小写和空白，不看顺序和措辞之外的证据。两轮指纹相同就是原地不动。 */
+export function fixFingerprint(review: Review): string {
+  return review.fix.map((f) => `${f.at}|${f.summary}`.toLowerCase().replace(/\s+/g, " ")).sort().join("\n");
+}

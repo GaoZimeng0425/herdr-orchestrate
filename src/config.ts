@@ -12,9 +12,17 @@ interface Dials {
   readonly effort?: Effort;
 }
 
+/** 命令行给的 effort 档位：不是五个之一就报错。 */
+export function parseEffort(value: string): Effort {
+  if (!EFFORTS.includes(value as Effort)) throw new Error(`effort 只能是 ${EFFORTS.join(" / ")}，现在是 ${JSON.stringify(value)}`);
+  return value as Effort;
+}
+
 export interface Defaults extends Dials {
   readonly max_parallel: number;
   readonly max_attempts: number;
+  /** 同一个任务最多评审几轮；到了就不再派修复，改成逐条裁定（见 references/failure.md 的修复循环） */
+  readonly max_review_rounds: number;
   readonly landing: Landing;
   readonly worktree_dir: string;
   readonly branch: string;
@@ -51,7 +59,7 @@ export interface Config {
 
 type Table = Record<string, unknown>;
 
-const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
+const DEFAULT_KEYS = ["max_parallel", "max_attempts", "max_review_rounds", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
 const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort", "read_only"];
 const COORDINATOR_KEYS = ["skills", "optional_skills"];
 const MACHINE_KEYS = ["repo", "space", "coordinator", "max_parallel", "shell"];
@@ -123,6 +131,7 @@ function parseDefaults(t: Table): Defaults {
   return {
     max_parallel: int(t, "max_parallel", "defaults"),
     max_attempts: int(t, "max_attempts", "defaults"),
+    max_review_rounds: int(t, "max_review_rounds", "defaults"),
     landing: oneOf(t, "landing", "defaults", ["stack", "full"] as const),
     worktree_dir: str(t, "worktree_dir", "defaults"),
     branch: str(t, "branch", "defaults"),
@@ -203,11 +212,15 @@ export function requireMachine(cfg: Config, name: string): Machine {
   return m;
 }
 
-export function resolveRole(cfg: Config, name: string): Role & { readonly command: string } {
+/**
+ * 一个角色在某次派发里实际的样子：model、effort 定了，command 里的占位符也就换好了。
+ * dials 是这一次的覆盖（orch spawn --model / --effort），只影响这一个 worker，不改配置文件。
+ */
+export function resolveRole(cfg: Config, name: string, dials: Dials = {}): Role & { readonly command: string } {
   const role = cfg.roles[name];
   if (!role) throw new Error(`未知角色 ${name}（已配置：${Object.keys(cfg.roles).join(", ")}）`);
-  const model = role.model ?? cfg.defaults.model;
-  const effort = role.effort ?? cfg.defaults.effort;
+  const model = dials.model ?? role.model ?? cfg.defaults.model;
+  const effort = dials.effort ?? role.effort ?? cfg.defaults.effort;
   return { ...role, model, effort, command: fill(role.command ?? cfg.defaults.command, { model: quoted(model), effort: quoted(effort) }) };
 }
 

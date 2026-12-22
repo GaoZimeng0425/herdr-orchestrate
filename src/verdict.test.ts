@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { judgeReview, resultProblem } from "./verdict";
+import { fixFingerprint, judgeReview, resultProblem } from "./verdict";
 
 // [策略:补测] 这个文件是实现之后补的，不是先红后绿。
 
@@ -53,6 +53,34 @@ describe("judgeReview", () => {
     delete noVerdict.verdict;
     expect(judgeReview(noVerdict)).toContain("verdict");
     expect(judgeReview(review({ findings: "没发现问题" }))).toContain("findings");
+  });
+});
+
+describe("fixFingerprint", () => {
+  const two = [
+    { file: "app/login.ts", line: 12, severity: "major", summary: "没处理 未登录" },
+    { file: "b.ts", line: 1, severity: "blocker", summary: "会崩" },
+  ];
+  const print = (findings: unknown[]) => fixFingerprint(only(judgeReview(review({ findings }))));
+
+  test("the order of the findings does not matter", () => {
+    expect(print(two)).toBe(print([...two].reverse()));
+  });
+
+  test("letter case and whitespace do not matter, wording does", () => {
+    expect(print(two)).toBe(print([
+      { file: "app/login.ts", line: 12, severity: "major", summary: "没处理\n未登录" },
+      { file: "B.TS", line: 1, severity: "blocker", summary: "  会崩" },
+    ]));
+    expect(print(two)).not.toBe(print([{ file: "app/login.ts", line: 12, severity: "major", summary: "没处理未登录" }, two[1]]));
+  });
+
+  test("a minor finding added next to them does not make it a new round", () => {
+    expect(print([...two, { file: "x.ts", line: 0, severity: "minor", summary: "小事" }])).toBe(print(two));
+  });
+
+  test("nothing to fix gives an empty fingerprint", () => {
+    expect(fixFingerprint(only(judgeReview(review({ verdict: "verifier-failed" }))))).toBe("");
   });
 });
 

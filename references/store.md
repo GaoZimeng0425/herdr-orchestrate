@@ -5,7 +5,7 @@
 
 | 文件 | 写者 | 内容 |
 |---|---|---|
-| `run.json` | `orch` 命令 | 级别（`mode`）、worker 地址、worktree、tab；你只读，换级别用 `orch mode` |
+| `run.json` | `orch` 命令 | 级别（`mode`）、worker 地址、worktree、tab；只读角色起跑时的目录快照；评审检出的提交和它的代码指纹；你只读，换级别用 `orch mode` |
 | `standing.md` | 协调者 | 常驻指令（见 brief.md） |
 | `units.tsv` | 协调者 | 一个任务一行，原地更新 |
 | `briefs/` | 协调者 | `<task>-<attempt>.md` 起 worker 的 brief；`<task>-review-<n>.md` 评审 brief；`<task>-fix<n>.md`、`-answer<n>.md`、`-note<n>.md` 发给在跑的 worker 的追加内容（见 protocol.md） |
