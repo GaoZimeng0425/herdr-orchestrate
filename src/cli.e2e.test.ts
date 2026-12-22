@@ -1,0 +1,77 @@
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { makeRig, type Rig } from "./testkit";
+
+// 每一步都真的起一个 orch 进程，比单元测试慢
+setDefaultTimeout(60_000);
+
+let rig: Rig;
+beforeEach(() => {
+  rig = makeRig();
+  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+});
+afterEach(() => rig.dispose());
+
+/** 升级前建的账本：没有 tracked，状态和账本由协调者手工记 */
+const legacy = (tasks: unknown) => rig.editRun(({ tracked: _, ...s }) => ({ ...s, tasks }));
+
+test("a misspelt --dry-run does not kill the workers", () => {
+  legacy({ A: { title: "a", workers: [{ role: "implementer", attempt: 1, address: "t9", worktree: "/nonexistent", mode: "branch", delivered: true }] } });
+  const typo = rig.orch("clean", "r", "--dryrun");
+  expect(typo.code).toBe(64);
+  expect(typo.err).toContain("--dry-run");
+  expect(rig.hcCalls()).not.toContain("kill");
+
+  expect(rig.orch("clean", "r").code).toBe(0);
+  expect(rig.hcCalls()).toContain("kill t9");
+});
+
+test("a review that could not check an acceptance point is not reported as a pass", () => {
+  const sha = rig.sh(["git", "rev-parse", "HEAD"]).out.trim();
+  legacy({ A: { title: "a", workers: [{ role: "reviewer", attempt: 1, address: "t9", worktree: rig.repo, mode: "detached", delivered: true, sha, acceptance: ["按钮变灰", "真机上能打开"] }] } });
+  const result = (second: unknown) => rig.put(".orch/r/results/A-reviewer-1.json", JSON.stringify({
+    task: "A", role: "reviewer", outcome: "succeeded", verdict: "unit-test-verified", head_sha: sha, findings: [],
+    coverage: [{ n: 1, status: "pass", evidence: "测试通过" }, second],
+  }));
+
+  result({ n: 2, status: "unverifiable", reason: "没有设备" });
+  const open = rig.orch("result", "r", "A", "reviewer");
+  expect(open.code).toBe(0);
+  expect(open.out).not.toContain("结论：通过");
+  expect(open.out).toContain("第 2 条 真机上能打开：没有设备");
+
+  result({ n: 2, status: "pass", evidence: "真机打开过" });
+  const passed = rig.orch("result", "r", "A", "reviewer").out;
+  expect(passed).toContain("结论：通过");
+  // 打出来的下一步要能照抄
+  expect(passed).toContain("orch stage r A done");
+});
+
+test("an unchecked point is listed even when the ledger has no acceptance points", () => {
+  rig.put(".orch/r/results/A-reviewer-1.json", JSON.stringify({
+    task: "A", role: "reviewer", outcome: "succeeded", verdict: "unit-test-verified", findings: [], coverage: [{ n: 1, status: "unverifiable", reason: "没有设备" }],
+  }));
+  const r = rig.orch("result", "r", "A", "reviewer");
+  expect(r.out).toContain("结论：有验收点没验");
+  expect(r.out).toContain("第 1 条：没有设备");
+});
+
+test("spawn takes every documented option, and a review can run next to its implementer", () => {
+  rig.put(".claude/skills/extra/SKILL.md", "x");
+  rig.put(".orch/r/plan.toml", 'goal = "g"\n[[tasks]]\nid = "A"\ntitle = "a"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n');
+  rig.put(".orch/r/briefs/A-1.md", "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
+  expect(rig.orch("plan", "r").code).toBe(0);
+
+  const brief = ".orch/r/briefs/A-1.md";
+  const built = rig.orch("spawn", "r", "A", "implementer", "--brief", brief, "--title", "登录", "--base", "HEAD", "--skill", "extra", "--model", "opus", "--effort", "high", "--allow-overlap", "--retry");
+  expect(built.err).toBe("");
+  expect(built.code).toBe(0);
+  const reviewed = rig.orch("spawn", "r", "A", "reviewer", "--brief", brief, "--sha", "HEAD", "--task-brief", brief);
+  expect(reviewed.err).toBe("");
+  expect(reviewed.code).toBe(0);
+  expect(JSON.parse(reviewed.out).name).not.toBe(JSON.parse(built.out).name);
+
+  // 参数认得，是因为已经送达过才拒绝
+  const again = rig.orch("deliver", "r", "A", "implementer", "--brief", brief, "--skill", "extra");
+  expect(again.code).toBe(1);
+  expect(again.err).toContain("已经送达过");
+});

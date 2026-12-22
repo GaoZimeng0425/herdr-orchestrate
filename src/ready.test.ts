@@ -7,6 +7,10 @@ test("an agent that reported idle is ready", () => {
   expect(readiness(live("idle"))).toBe("ready");
 });
 
+test("an agent that finished its turn is ready for the next one", () => {
+  expect(readiness(live("done"))).toBe("ready");
+});
+
 test("blocked means a dialog needs handling", () => {
   expect(readiness(live("blocked", "opencode"))).toBe("blocked");
 });

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { replaceFile, withLock } from "./lock";
 import type { RunMode } from "./mode";
 
 /** 目录在某一刻的样子，见 snapshot.ts：HEAD 和没提交的改动清单。 */
@@ -25,12 +26,50 @@ export interface Worker {
   readonly tree?: string;
   /** 起它时附上的验收点（任务 brief 的 ACCEPTANCE）。升级前起的 worker 没有这一项，它的结果内容就不查 */
   readonly acceptance?: readonly string[];
+  /** orch result 上次记过账的那份结果：内容的指纹，和当时的结论。同一份再读不重复记 */
+  readonly recorded?: { readonly hash: string; readonly conclusion?: string; /** 它自己报了失败 */ readonly failed?: boolean; /** 它停下来问了，在等答复 */ readonly blocked?: boolean; /** 要修的被协调者驳回了（orch accept），以后发修复不再带上 */ readonly waived?: boolean };
+  /** 欠着一份结果：从什么时候起（起了它，或者给它发了修复）。交上来、读过了就没有。orch wait 靠它认出「停了却没交」 */
+  readonly owes?: number;
+  /** orch wait 上次为它的什么情况叫醒过协调者；同一件事不叫第二次 */
+  readonly told?: string;
+  /** 发指令时已经摆在那儿的结果（指纹）：看过了，等的是改写以后的 */
+  readonly ignored?: string;
+  /** 任务发过一次，但 hc 没确认送达：可能收到了 */
+  readonly unsure?: boolean;
+  /** 给它发过的修复：哪份文件，里面是哪几份评审（地址:结果的指纹）的条目 */
+  readonly fixes?: readonly { readonly file: string; readonly of: readonly string[]; /** 带的补充说明（指纹） */ readonly note?: string }[];
+  /** 起它时用的 brief 和额外的 skill，orch deliver 补发时用 */
+  readonly brief?: string;
+  readonly skills?: readonly string[];
+}
+
+/** 一个正在跑的 orch spawn 占的位置。进程不在了就作废，见 gate.ts。 */
+export interface Start {
+  readonly task: string;
+  readonly role: string;
+  readonly machine?: string;
+  /** 来帮忙的只读角色：不占名额，只防同一个被起两次 */
+  readonly helper?: boolean;
+  readonly pid: number;
+  readonly at: number;
 }
 
 export interface TaskState {
   readonly title: string;
   readonly tab?: string;
   readonly workers: readonly Worker[];
+  /** 从什么时候起占着名额和文件。撞上了，后来的等先来的：最早的那个总能往前走，不会互相等死 */
+  readonly since?: number;
+  /** 用户重开过的任务：重开时每个角色起到了第几个。评审轮数、失败都从这之后算 */
+  readonly reopened?: Readonly<Record<string, number>>;
+}
+
+/** 每个角色最近起的那个。 */
+export const latestOf = (workers: readonly Worker[]): readonly Worker[] => workers.filter((w) => !workers.some((x) => x.role === w.role && x.attempt > w.attempt));
+
+/** 重开之后起的 worker；没重开过就是全部。 */
+export function currentWorkers(t: TaskState | undefined): readonly Worker[] {
+  return (t?.workers ?? []).filter((w) => w.attempt > (t?.reopened?.[w.role] ?? 0));
 }
 
 export interface RunState {
@@ -42,6 +81,10 @@ export interface RunState {
   readonly mode?: RunMode;
   /** false：orch init 之后还没 orch plan，不起 worker；true：计划校验过了。旧账本没有这一项，不要求计划 */
   readonly planned?: boolean;
+  /** true：units.tsv 的状态和 ledger.tsv 由 orch 记。旧账本没有这一项，照旧由协调者手工记 */
+  readonly tracked?: boolean;
+  /** 过了闸门、还没记成在跑的 */
+  readonly starting?: readonly Start[];
   readonly tasks: Readonly<Record<string, TaskState>>;
 }
 
@@ -56,7 +99,23 @@ export function loadState(repo: string, run: string): RunState {
 
 export function saveState(s: RunState): void {
   mkdirSync(storeDir(s.repo, s.run), { recursive: true });
-  writeFileSync(statePath(s.repo, s.run), JSON.stringify(s, null, 2) + "\n");
+  replaceFile(statePath(s.repo, s.run), JSON.stringify(s, null, 2) + "\n");
+}
+
+/** 改 run.json 都走这里：拿着锁重新读一遍再改，不拿先前读到的旧样子写回去。 */
+export function updateState(repo: string, run: string, change: (s: RunState) => RunState): RunState {
+  return withLock(storeDir(repo, run), () => {
+    const next = change(loadState(repo, run));
+    saveState(next);
+    return next;
+  });
+}
+
+/** 刚给它发了要做的：从现在起又欠一份结果，之前问的、叫醒过的都翻篇。 */
+export function owing(w: Worker): Worker {
+  const { told: _, recorded, ...rest } = w;
+  const { blocked: __, ...kept } = recorded ?? { hash: "" };
+  return { ...rest, ...(recorded ? { recorded: kept } : {}), owes: Date.now() };
 }
 
 export function withTask(s: RunState, id: string, task: TaskState): RunState {
@@ -65,6 +124,6 @@ export function withTask(s: RunState, id: string, task: TaskState): RunState {
 
 export function withWorker(s: RunState, id: string, w: Worker): RunState {
   const t = s.tasks[id];
-  const others = t.workers.filter((x) => x.address !== w.address);
-  return withTask(s, id, { ...t, workers: [...others, w] });
+  const known = t.workers.some((x) => x.address === w.address);
+  return withTask(s, id, { ...t, workers: known ? t.workers.map((x) => (x.address === w.address ? w : x)) : [...t.workers, w] });
 }

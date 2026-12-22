@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+
 /** 结果文件按「这个角色第几次起 worker」分开存：评审每轮都是新 worker，旧做法同一路径会被下一轮覆盖。 */
 export function resultName(task: string, role: string, attempt: number): string {
   return `${task}-${role}-${attempt}.json`;
@@ -33,3 +35,6 @@ export function pickResult(task: string, role: string, latestAttempt: number | u
 export function foreignResultPaths(brief: string): string[] {
   return [...new Set(brief.match(/results\/[^\s`'"()]+\.json/g) ?? [])];
 }
+
+/** 这份结果是不是欠账之后写的。只看内容不行：重跑一遍，写出来可能一字不差。 */
+export const writtenSince = (path: string, owes: number | undefined): boolean => owes === undefined || statSync(path).mtimeMs >= owes;

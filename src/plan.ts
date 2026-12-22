@@ -254,7 +254,7 @@ export function parseUnits(text: string): Unit[] {
 }
 
 /** 制表符和换行会撑破一行，换成空格。 */
-const cell = (value: string): string => value.replace(/[\t\r\n]+/g, " ");
+export const cell = (value: string): string => value.replace(/[\t\r\n]+/g, " ");
 
 /** orch plan 往 units.tsv 追加的新行：没有依赖的可以直接起（ready），有依赖的等（pending）。其余几列留给协调者。 */
 export function unitsLine(t: PlanTask): string {
@@ -264,8 +264,8 @@ export function unitsLine(t: PlanTask): string {
 /** 一个任务现在能不能起。和 ready.ts 的 Readiness（终端就绪了没有）不是一回事。 */
 export type TaskReadiness = { readonly state: "ready" } | { readonly state: "waits"; readonly why: string };
 
-/** 一个任务现在能不能起。不在计划里的任务返回空：不检查。 */
-export function readinessOf(plan: Plan, units: readonly Unit[], id: string, allowOverlap: boolean): TaskReadiness | undefined {
+/** 一个任务现在能不能起。不在计划里的任务返回空：不检查。waitsFor：改同一批文件的，要不要等它；不写就都等。 */
+export function readinessOf(plan: Plan, units: readonly Unit[], id: string, allowOverlap: boolean, waitsFor: (other: string) => boolean = () => true): TaskReadiness | undefined {
   const task = plan.tasks.find((t) => t.id === id);
   if (!task) return undefined;
   const stateOf = (dep: string) => units.find((u) => u.id === dep)?.state;
@@ -274,7 +274,7 @@ export function readinessOf(plan: Plan, units: readonly Unit[], id: string, allo
     return { state: "waits", why: `等 ${waiting.map((dep) => `${dep}（${stateOf(dep) ? `现在 ${stateOf(dep)}` : "不在 units.tsv 里，重跑 orch plan"}）`).join("、")}到 verified` };
   }
   if (plan.writers.has(id) && !allowOverlap) {
-    const busy = units.filter((u) => u.id !== id && BUSY_STATES.includes(u.state) && plan.writers.has(u.id));
+    const busy = units.filter((u) => u.id !== id && BUSY_STATES.includes(u.state) && plan.writers.has(u.id) && waitsFor(u.id));
     for (const other of busy) {
       const paths = sharedPaths(task, plan.tasks.find((t) => t.id === other.id)!);
       if (paths.length > 0) return { state: "waits", why: `等 ${other.id} 到 verified：都改 ${paths.join("、")}` };

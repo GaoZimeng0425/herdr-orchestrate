@@ -1,0 +1,203 @@
+import { existsSync, readFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import type { Args } from "./args";
+import { acceptanceItems } from "./brief";
+import { parseEffort, resolveRole } from "./config";
+import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, need, repoRoot, skillsAt, unitsText } from "./context";
+import { admit } from "./gate";
+import { unitRow } from "./ledger";
+import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
+import { buildMessage } from "./message";
+import { fill, paneTitle, tabTitle, terminalName } from "./naming";
+import { launchArgv, readiness, type TerminalInfo } from "./ready";
+import { recordSpawn } from "./record";
+import { mustAt, placeFor, runAt, type Place } from "./remote";
+import { foreignResultPaths, resultName } from "./results";
+import { sendText } from "./send";
+import { snapshotAt } from "./snapshot";
+import { currentWorkers, loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
+import { json, run } from "./sys";
+import { rename, tabAlive } from "./window";
+
+// 起 worker：过闸门、建 worktree、起终端、等就绪、发任务。
+
+function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined): void {
+  if (mode === "none") return;
+  const repo = place.repo;
+  if (runAt(place, ["test", "-e", dir]).code === 0) {
+    if (runAt(place, ["git", "-C", dir, "rev-parse", "--git-dir"]).code !== 0) throw new Exit(1, `目录已存在但不是 git worktree：${dir}`);
+    return;
+  }
+  if (mode === "detached") {
+    mustAt(place, ["git", "-C", repo, "worktree", "add", "--detach", dir, need(sha, "--sha（评审要检出的 commit）")]);
+    return;
+  }
+  const branchExists = runAt(place, ["git", "-C", repo, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).code === 0;
+  mustAt(place, branchExists
+    ? ["git", "-C", repo, "worktree", "add", dir, branch]
+    : ["git", "-C", repo, "worktree", "add", dir, "-b", branch, ...(base ? [base] : [])]);
+}
+
+const READY_TIMEOUT_MS = 90_000;
+
+function waitReady(s: RunState, task: string, w: Worker, briefPath: string): void {
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  for (;;) {
+    const info = json<TerminalInfo & { exit_code?: number | null }>(["hc", "get", "--json", w.address]);
+    const r = readiness(info);
+    if (r === "ready") return;
+    const screen = () => run(["hc", "read", "--lines", "0", w.address]).out;
+    if (r === "blocked") {
+      throw new Exit(2, `${w.address} 卡在对话框上，任务还没发。\n看清是什么对话框、处理后运行：orch deliver ${s.run} ${task} ${w.role}${s.tracked ? "" : ` --brief ${briefPath}`}\n--- 屏幕 ---\n${screen()}`);
+    }
+    if (r === "error") throw new Exit(3, `${w.address} 启动出错，任务还没发。\n--- 屏幕 ---\n${screen()}`);
+    if (r === "exited") throw new Exit(3, `${w.address} 已退出（exit ${info.exit_code ?? "?"}），任务没发。检查该角色的 command 配置。\n--- 最后输出 ---\n${run(["hc", "read", "--lines", "20", w.address]).out}`);
+    if (Date.now() > deadline) throw new Exit(3, `${w.address} ${READY_TIMEOUT_MS / 1000} 秒内没有报告就绪，任务还没发；hc read ${w.address} 看看`);
+    run(["hc", "wait", w.address, "--timeout", "5", "--json"]);
+  }
+}
+
+function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, via: string | undefined): void {
+  waitReady(s, task, w, briefPath);
+  const message = buildMessage({
+    task,
+    reportVia: via,
+    rules,
+    skills,
+    brief: readFileSync(briefPath, "utf8"),
+    acceptance: w.acceptance,
+    reportPath: `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`,
+    coordinator: replyAddress(s.coordinator, via),
+    standing: readFileSync(`${storeDir(s.repo, s.run)}/standing.md`, "utf8"),
+  });
+  const sent = sendText(w.address, message);
+  if (sent.state === "refused") throw new Exit(3, `任务没有发出去：${sent.detail}`);
+  if (sent.state === "unsure") {
+    if (s.tracked) updateState(s.repo, s.run, (now) => withWorker(now, task, { ...(now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w), unsure: true }));
+    throw new Exit(3, `hc send 没有确认送达：${sent.detail}；先 hc read ${w.address}，不要盲目重发`);
+  }
+  updateState(s.repo, s.run, (now) => {
+    const { unsure: _, ...latest } = now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w;
+    return withWorker(now, task, { ...latest, delivered: true, ...(now.tracked ? { owes: Date.now() } : {}) });
+  });
+}
+
+/**
+ * 按评审校验的角色（roles.toml 里 result = "review"）起 worker 必备的两样：要评的提交记进账本，
+ * 任务 brief 的验收点抽出来附给它。缺了哪样 orch result 就没东西可对，所以在这里拦住。
+ */
+function reviewTarget(place: Place, opt: Args["opt"]): { readonly sha: string; readonly acceptance: readonly string[] } {
+  const given = need(opt.sha?.[0], "--sha <提交>（评审绑定被评的提交）");
+  const sha = fullShaAt(place, given);
+  if (sha === undefined) throw new Exit(1, `--sha ${given} 在${place.machine ? ` ${place.machine} 的` : "这个"}仓库里找不到这个提交`);
+  const taskBriefPath = resolve(need(opt["task-brief"]?.[0], "--task-brief <任务 brief>（评审要对照它的验收点，就是起实现者用的那份 brief）"));
+  if (!existsSync(taskBriefPath)) throw new Exit(1, `任务 brief 文件不存在：${taskBriefPath}`);
+  const acceptance = acceptanceItems(readFileSync(taskBriefPath, "utf8"));
+  if (acceptance.length === 0) {
+    throw new Exit(1, `任务 brief 的 ACCEPTANCE 栏切不出验收点：${taskBriefPath}\n评审要逐条对照验收点，这一栏至少写一条可检查的验收，一行一条（见 references/brief.md）`);
+  }
+  return { sha, acceptance };
+}
+
+/** 被评提交的 tree。在仓库里查，不依赖 worktree；提交号是 prepare 里查实过的全长，认不错。 */
+function reviewedTree(place: Place, sha: string): string {
+  return mustAt(place, ["git", "-C", place.repo, "rev-parse", `${sha}^{tree}`]);
+}
+
+function prepare(args: Args, phase: "spawn" | "deliver") {
+  const { pos, opt, bool } = args;
+  const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
+  const repo = repoRoot();
+  const cfg = loadConfig(repo);
+  // --model / --effort 只换这一个 worker（比如修复打转后给接手的升一档），不改配置文件
+  const role = resolveRole(cfg, roleName, { model: opt.model?.[0], effort: opt.effort?.[0] === undefined ? undefined : parseEffort(opt.effort[0]) });
+  const state = loadState(repo, runName);
+  const prevTask = state.tasks[task];
+  // 补发跟着要补的那个 worker；新起的默认跟着实现者的机器：分支在那台，评审和修复都要用它。
+  // 旧账本的 terminal 是手工填的，不靠它，照旧跟着上一个 worker
+  const owner = state.tracked ? unitRow(unitsText(repo, runName), task)?.terminal : undefined;
+  const resend = phase === "deliver" ? prevTask?.workers.findLast((w) => w.role === roleName) : undefined;
+  const follow = phase === "deliver" ? resend : prevTask?.workers.find((w) => w.address === owner);
+  const machine = opt.on?.[0] ?? (follow ?? prevTask?.workers.at(-1))?.machine;
+  const place = placeFor(cfg, repo, HOME, machine);
+  const skills = skillsAt(place, [...role.skills, ...(opt.skill ?? resend?.skills ?? [])]);
+  if (skills.missing.length > 0) throw new Exit(1, `skill 找不到：${skills.missing.join(", ")}（查找顺序：${place.repo}/.claude/skills → ${place.home}/.claude/skills${machine ? `，在 ${machine} 上` : ""}）`);
+  const rulesPath = `${SKILL_DIR}/roles/${role.rules}.md`;
+  if (!existsSync(rulesPath)) throw new Exit(1, `守则文件不存在：${rulesPath}`);
+  const briefPath = resolve(need(opt.brief?.[0] ?? resend?.brief, "--brief <文件>"));
+  if (!existsSync(briefPath)) throw new Exit(1, `brief 文件不存在：${briefPath}`);
+  // 已经有的结果文件可以引用（评审要看实现者交了什么）；还不存在的，就是在叫 worker 往那里写
+  const foreign = foreignResultPaths(readFileSync(briefPath, "utf8")).filter((p) => !existsSync(`${storeDir(repo, runName)}/${p}`));
+  if (foreign.length > 0) throw new Exit(1, `brief 里自己写了结果文件路径：${foreign.join(", ")}。结果路径由 orch 写进 REPORT 段（按轮次分开），从 brief 里删掉它`);
+  // 按评审校验的角色：提交号和验收点记进账本、附给 worker；放在最后，它要去 worker 那台的仓库里查提交。
+  // 补发的是同一个 worker，用账本里记着的，不再要参数：卡在对话框时给的补发命令只带 --brief
+  const review = role.result === "review" && phase === "spawn" ? reviewTarget(place, opt) : undefined;
+  return { runName, task, roleName, repo, cfg, role, state, prevTask, place, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt, bool, review };
+}
+
+export function cmdSpawn(args: Args): void {
+  const p = prepare(args, "spawn");
+  const { state: state0, prevTask, place } = p;
+  // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
+  const sameRole = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
+  const rounds = currentWorkers(prevTask).filter((w) => w.role === p.roleName).length;
+  if (isReview(p.role) && rounds >= p.cfg.defaults.max_review_rounds) {
+    throw new Exit(1, `任务 ${p.task} 已经评审了 ${rounds} 轮，到了 max_review_rounds，不再起评审。剩下的要修的条目由你逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户。裁定完，分支没有新提交的 orch accept，有的 orch mark 成 abandoned、由新任务接着改；一轮合格的结论都没有的，orch mark 成 failed`);
+  }
+  const title = p.opt.title?.[0] ?? prevTask?.title ?? need(undefined, "--title <任务短名>（第一次起这个任务时必填）");
+  const attempt = sameRole + 1;
+  const vars = { repo: basename(p.repo), task: p.task, run: p.runName, role: p.roleName };
+  const baseDir = resolve(place.repo, fill(p.cfg.defaults.worktree_dir, vars));
+  const dir = p.role.worktree === "none" ? place.repo
+    : p.role.worktree === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
+    : baseDir;
+  // 按评审校验的角色记下被评提交的 tree，orch result 用它认出「修了又绕回原样」。提交本身 prepare 里已经查实了；
+  // 放在建 worktree 之前：取不到就直接报错，不留下一个空 worktree
+  const tree = p.review ? reviewedTree(place, p.review.sha) : undefined;
+  const { retry, fresh } = admit(p.repo, p.runName, p.cfg, {
+    task: p.task, role: p.roleName, machine: place.machine, review: isReview(p.role), readOnly: p.role.read_only,
+    retry: p.bool.has("retry"), allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,
+  });
+  makeWorktree(place, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
+  // 只读角色的目录快照要在 worker 起来之前拍，它才是「起跑时的样子」
+  const snapshot = p.role.read_only ? snapshotAt(place, dir) : undefined;
+
+  // tab 属于某台机器的空间，换了机器就不能沿用
+  const reusable = prevTask?.tab && splitId(prevTask.tab).machine === place.machine && tabAlive(prevTask.tab);
+  const liveTab = reusable ? prevTask.tab : undefined;
+  const space = place.space ?? state0.space;
+  const labels = ["--label", `herdr.space=${space}`, ...(liveTab ? ["--label", `herdr.tab=${splitId(liveTab).id}`] : [])];
+  const on = place.machine ? ["--on", place.machine] : [];
+  const name = terminalName({ repo: p.repo, run: p.runName, task: p.task, role: attempt > 1 ? `${p.roleName}${attempt}` : p.roleName });
+  const launched = json<{ address: string }>(["hc", "run", "--bg", "--json", ...on, "--name", name, "--cwd", dir, ...labels,
+    "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
+  const adopt = adoptIds(launched.address);
+  const tab = liveTab ?? adopt.tab;
+  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(p.review ?? {}), brief: p.briefPath, ...(p.opt.skill ? { skills: p.opt.skill } : {}) };
+  try {
+    recordSpawn(p.repo, p.runName, worker, {
+      task: p.task, title, role: p.roleName, review: isReview(p.role), readOnly: p.role.read_only, brief: p.briefPath, retry, fresh,
+      branch: p.role.worktree === "branch" ? fill(p.cfg.defaults.branch, vars) : "",
+    }, tab);
+  } catch (e) {
+    // 没记下来的 worker 谁也看不见，重跑还会再起一个：关掉它。它还没收到任务，没有东西可丢
+    run(["hc", "kill", launched.address]);
+    run(["hc", "rm", launched.address]);
+    throw new Exit(1, `worker 起来了但没能记进账本，已经关掉 ${launched.address}，可以重跑：${e instanceof Error ? e.message : String(e)}`);
+  }
+  rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
+  rename("pane", adopt.pane, paneTitle(p.roleName, attempt));
+  deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place.via);
+  process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true }) + "\n");
+}
+
+export function cmdDeliver(args: Args): void {
+  const p = prepare(args, "deliver");
+  const s = p.state;
+  const w = [...(s.tasks[p.task]?.workers ?? [])].reverse().find((x) => x.role === p.roleName);
+  if (!w) throw new Exit(1, `任务 ${p.task} 没有 ${p.roleName} worker`);
+  if (w.delivered) throw new Exit(1, `${w.address} 的任务已经送达过，不重发；要追加内容用 ${s.tracked ? "orch tell" : "hc send"}`);
+  if (w.machine !== p.place.machine) throw new Exit(1, `${w.address} 在 ${w.machine ?? "本机"}，与 --on 不一致`);
+  deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place.via);
+  process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");
+}

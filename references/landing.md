@@ -8,7 +8,7 @@
 
 ## full（bypass 级别；auto 级别下用户明确授权时）
 
-- 只合并 ledger 里结论有效的分支：head SHA 和结论记录的一致。
+- 只合并 ledger 里结论有效的分支：最近一条是 `pass` 或 `accepted`，head SHA 和它记录的一致。合并后 `orch mark <run> <task> landed`。
 - 合并前把分支 rebase 到最新主线，有了新 SHA 就重新评审。rebase 有冲突时，派原 implementer 解决，不自己改。
 - 一次合一个，每合一个重新确认下一个的状态。
 - 合并失败或状态看不清就停下报告，不硬来。

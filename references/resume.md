@@ -4,7 +4,7 @@
 
 1. 在一个安全的点停下：手上这一步做完或撤回，不再起新 worker。
 2. 在 `.orch/<run>/resume.md` 写接续说明：完成条件、进度（指向 units.tsv 和 ledger.tsv）、在跑的 worker 和它们的 hc 地址、下一步、坑。
-3. 在跑的 worker 会随协调者退出而结束（没加 `--outlive-parent`）。它们没提交的工作就丢了，所以中断前先 `hc send` 让它们提交 `wip:` commit 并写结果文件，等它们回报。
+3. 在跑的 worker 会随协调者退出而结束（没加 `--outlive-parent`）。它们没提交的工作就丢了，所以中断前先用 `orch tell` 让它们提交 `wip:` commit 并写结果文件，等它们回报。
 
 ## 接续
 
