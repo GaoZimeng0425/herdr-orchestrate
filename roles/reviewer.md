@@ -11,7 +11,7 @@
 - `"findings"`：`[{"file":"","line":0,"severity":"blocker|major|minor","summary":"","evidence":""}]`，按严重程度排序。`line` 是行号；没有具体行（整个文件、一条命令的输出）写 0
 - `"coverage"`：对 ACCEPTANCE 段的每一条验收点给结论，`[{"n":1,"status":"pass","evidence":"怎么确认的"}]`
   - `n` 用 ACCEPTANCE 段的编号，一条对一条，不漏、不多、不重复。
-  - `status`：`pass` / `fail` / `unverifiable`。`pass`、`fail` 带 `evidence`；验不了的写 `unverifiable` 并带 `reason`，不要猜。
+  - `status`：`pass` / `fail` / `unverifiable`。`pass`、`fail` 带 `evidence`；验不了的写 `unverifiable` 并带 `reason`，不要猜；有一条验不了，任务就不会直接算通过，协调者会去补验，所以 `reason` 写清缺什么条件。
   - 判 `fail` 的验收点，`findings` 里要有对应的 blocker 或 major：验收点不过就是 major。
 
 `orch result` 读结果时逐条核对这些：coverage 对不上编号、发现没有 evidence、`head_sha` 不是这次要评的提交，结果都读不出来，协调者只能打回重评。

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
+import { parseArgs, UsageError, type Args, type ArgSpec } from "./args";
 import { parseConfig, parseEffort, resolveRole, resolveSkills, type Config } from "./config";
 import { fill, terminalName, tabTitle, paneTitle, coordinatorTitle } from "./naming";
 import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
@@ -34,22 +35,6 @@ function repoRoot(): string {
 function loadConfig(repo: string): Config {
   const project = `${repo}/.orch.toml`;
   return parseConfig(readFileSync(`${SKILL_DIR}/roles.toml`, "utf8"), existsSync(project) ? readFileSync(project, "utf8") : null);
-}
-
-function flags(args: readonly string[]): { pos: string[]; opt: Record<string, string[]>; bool: Set<string> } {
-  const pos: string[] = [];
-  const opt: Record<string, string[]> = {};
-  const bool = new Set<string>();
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (!a.startsWith("--")) { pos.push(a); continue; }
-    const key = a.slice(2);
-    const next = args[i + 1];
-    if (next === undefined || next.startsWith("--")) { bool.add(key); continue; }
-    opt[key] = [...(opt[key] ?? []), next];
-    i++;
-  }
-  return { pos, opt, bool };
 }
 
 function need(value: string | undefined, what: string): string {
@@ -89,7 +74,7 @@ function ensureFile(path: string, content: string): void {
   if (!existsSync(path)) writeFileSync(path, content);
 }
 
-function cmdConfig(args: readonly string[]): void {
+function cmdConfig(): void {
   const repo = repoRoot();
   const cfg = loadConfig(repo);
   const roles = Object.fromEntries(Object.keys(cfg.roles).map((name) => {
@@ -103,7 +88,6 @@ function cmdConfig(args: readonly string[]): void {
   if (missing.length > 0) throw new Exit(1, `必需的 skill 找不到：${[...new Set(missing)].join(", ")}`);
   const broken = Object.values(machines).flatMap((m) => m.problems);
   if (broken.length > 0) throw new Exit(1, `机器配置有问题：\n${broken.join("\n")}`);
-  void args;
 }
 
 function checkMachines(cfg: Config) {
@@ -133,8 +117,8 @@ function runModeArg<T>(pick: () => T): T {
   }
 }
 
-function cmdInit(args: readonly string[]): void {
-  const { pos, opt } = flags(args);
+function cmdInit(args: Args): void {
+  const { pos, opt } = args;
   const runName = need(pos[0], "run 名");
   const repo = repoRoot();
   const cfg = loadConfig(repo);
@@ -163,8 +147,8 @@ function cmdInit(args: readonly string[]): void {
 }
 
 /** 用户中途换级别：从下一个决定起按新级别，账本和协调者 tab 名同步改。 */
-function cmdMode(args: readonly string[]): void {
-  const { pos } = flags(args);
+function cmdMode(args: Args): void {
+  const { pos } = args;
   const [runName, value] = [need(pos[0], "run"), need(pos[1], "级别（plan / auto / bypass）")];
   const repo = repoRoot();
   const s = loadState(repo, runName);
@@ -191,8 +175,8 @@ const loadUnits = (repo: string, runName: string): Unit[] => {
 };
 
 /** 读计划、校验，把计划里新出现的任务追加进 units.tsv。已有的行不动。 */
-function cmdPlan(args: readonly string[]): void {
-  const runName = need(flags(args).pos[0], "run 名");
+function cmdPlan(args: Args): void {
+  const runName = need(args.pos[0], "run 名");
   const repo = repoRoot();
   const s = loadState(repo, runName);
   const dir = storeDir(repo, runName);
@@ -219,8 +203,8 @@ function cmdPlan(args: readonly string[]): void {
 }
 
 /** 现在能起哪些、哪些在等谁。只读 units.tsv 的 state 和计划，不改任何东西。 */
-function cmdReady(args: readonly string[]): void {
-  const runName = need(flags(args).pos[0], "run 名");
+function cmdReady(args: Args): void {
+  const runName = need(args.pos[0], "run 名");
   const repo = repoRoot();
   const plan = loadPlan(repo, runName);
   const units = loadUnits(repo, runName);
@@ -328,7 +312,7 @@ function fullShaAt(place: Place, sha: string): string | undefined {
  * 按评审校验的角色（roles.toml 里 result = "review"）起 worker 必备的两样：要评的提交记进账本，
  * 任务 brief 的验收点抽出来附给它。缺了哪样 orch result 就没东西可对，所以在这里拦住。
  */
-function reviewTarget(place: Place, opt: Record<string, string[]>): { readonly sha: string; readonly acceptance: readonly string[] } {
+function reviewTarget(place: Place, opt: Args["opt"]): { readonly sha: string; readonly acceptance: readonly string[] } {
   const given = need(opt.sha?.[0], "--sha <提交>（评审绑定被评的提交）");
   const sha = fullShaAt(place, given);
   if (sha === undefined) throw new Exit(1, `--sha ${given} 在${place.machine ? ` ${place.machine} 的` : "这个"}仓库里找不到这个提交`);
@@ -341,8 +325,8 @@ function reviewTarget(place: Place, opt: Record<string, string[]>): { readonly s
   return { sha, acceptance };
 }
 
-function prepare(args: readonly string[], phase: "spawn" | "deliver") {
-  const { pos, opt, bool } = flags(args);
+function prepare(args: Args, phase: "spawn" | "deliver") {
+  const { pos, opt, bool } = args;
   const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
   const repo = repoRoot();
   const cfg = loadConfig(repo);
@@ -367,7 +351,7 @@ function prepare(args: readonly string[], phase: "spawn" | "deliver") {
   return { runName, task, roleName, repo, cfg, role, state, prevTask, place, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt, bool, review };
 }
 
-function cmdSpawn(args: readonly string[]): void {
+function cmdSpawn(args: Args): void {
   const p = prepare(args, "spawn");
   const { state: state0, prevTask, place } = p;
   guardPlan(p.runName, p.repo, p.task, p.state.planned, p.bool.has("allow-overlap"), p.role.read_only);
@@ -396,7 +380,7 @@ function cmdSpawn(args: readonly string[]): void {
   const space = place.space ?? state0.space;
   const labels = ["--label", `herdr.space=${space}`, ...(liveTab ? ["--label", `herdr.tab=${splitId(liveTab).id}`] : [])];
   const on = place.machine ? ["--on", place.machine] : [];
-  const name = terminalName(p.runName, p.task, attempt > 1 ? `${p.roleName}${attempt}` : p.roleName);
+  const name = terminalName({ repo: p.repo, run: p.runName, task: p.task, role: attempt > 1 ? `${p.roleName}${attempt}` : p.roleName });
   const launched = json<{ address: string }>(["hc", "run", "--bg", "--json", ...on, "--name", name, "--cwd", dir, ...labels,
     "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
   const adopt = adoptIds(launched.address);
@@ -410,7 +394,7 @@ function cmdSpawn(args: readonly string[]): void {
   process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true }) + "\n");
 }
 
-function cmdDeliver(args: readonly string[]): void {
+function cmdDeliver(args: Args): void {
   const p = prepare(args, "deliver");
   const s = p.state;
   const w = [...(s.tasks[p.task]?.workers ?? [])].reverse().find((x) => x.role === p.roleName);
@@ -421,8 +405,8 @@ function cmdDeliver(args: readonly string[]): void {
   process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");
 }
 
-function cmdStage(args: readonly string[]): void {
-  const { pos } = flags(args);
+function cmdStage(args: Args): void {
+  const { pos } = args;
   const [runName, task, stage] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "阶段（文字，或 done / failed）")];
   const s = loadState(repoRoot(), runName);
   const t = s.tasks[task];
@@ -432,8 +416,8 @@ function cmdStage(args: readonly string[]): void {
   process.stdout.write(JSON.stringify({ tab: t.tab, name: tabTitle(task, t.title, stage), renamed: ok }) + "\n");
 }
 
-function cmdClean(args: readonly string[]): void {
-  const { pos, bool } = flags(args);
+function cmdClean(args: Args): void {
+  const { pos, bool } = args;
   const runName = need(pos[0], "run");
   const repo = repoRoot();
   const s = loadState(repo, runName);
@@ -457,8 +441,8 @@ function cmdClean(args: readonly string[]): void {
 }
 
 /** 远程 worker 忘了用 hc file write 时，结果会落在它自己那台；在这里拦下，不让协调者误判为没交。 */
-function cmdResult(args: readonly string[]): void {
-  const { pos } = flags(args);
+function cmdResult(args: Args): void {
+  const { pos } = args;
   const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
   const repo = repoRoot();
   const s = loadState(repo, runName);
@@ -495,7 +479,7 @@ function cmdResult(args: readonly string[]): void {
     process.stdout.write(text.endsWith("\n") ? text : text + "\n");
     readonlyCheck(task, roleName, w);
     if (review && typeof review !== "string") {
-      printReview(review, task, found);
+      printReview(review, runName, task, found, w?.acceptance ?? []);
       // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法
       if (review.judgement === "fix") fixLoopCheck(s, task, roleName, review, dir);
     }
@@ -563,15 +547,23 @@ function fixLoopCheck(s: RunState, task: string, roleName: string, review: Revie
   if (loop?.kind === "stagnation") throw new Exit(6, `任务 ${task} 在打转：第 ${round} 轮要修的条目和第 ${loop.round} 轮一模一样，连续两轮没动。${escalate}`);
 }
 
+/** 「第 2 条 真机上能打开」；旧账本没记验收点就只有编号。 */
+function unverifiedLabel(n: number | undefined, acceptance: readonly string[]): string {
+  if (n === undefined) return "（没写编号）";
+  const text = acceptance[n - 1]?.replace(/\s+/g, " ");
+  return text ? `第 ${n} 条 ${text}` : `第 ${n} 条`;
+}
+
 /** 评审结果后面跟一段 orch 的核对。协调者照这段行动：结论、要修的条目、留到收尾的 minor 都在这里，不用回去数 findings。 */
-function printReview(review: Review, task: string, file: string): void {
+function printReview(review: Review, runName: string, task: string, file: string, acceptance: readonly string[]): void {
   const count = (sev: string) => [...review.fix, ...review.minor].filter((f) => f.severity === sev).length;
-  const head: Record<Judgement, string> = { pass: "通过", fix: "要修", blocked: "结论不算数", failed: "没评成" };
+  const head: Record<Judgement, string> = { pass: "通过", fix: "要修", unverified: "有验收点没验", blocked: "结论不算数", failed: "没评成" };
   process.stdout.write([
     `--- orch 核对 ${file} ---`,
-    `结论：${head[review.judgement]}。${review.why.replaceAll("<task>", task)}。`,
+    `结论：${head[review.judgement]}。${review.why.replaceAll("<run>", runName).replaceAll("<task>", task)}。`,
     ...(count("blocker") + count("major") + count("minor") > 0 ? [`条数：blocker ${count("blocker")}、major ${count("major")}、minor ${count("minor")}`] : []),
     ...(review.fix.length > 0 ? ["fix 文件里写这些（证据见结果文件的 findings）：", ...review.fix.map((f) => `  [${f.severity}] ${f.at ? `${f.at} ` : ""}${f.summary}`)] : []),
+    ...(review.unverified ? ["没验的验收点：", ...review.unverified.map((u) => `  ${unverifiedLabel(u.n, acceptance)}：${u.reason}`)] : []),
     ...(review.minor.length > 0 ? ["followups.md 抄这些（任务、文件:行、一句话、来自哪份结果文件）：", ...review.minor.map((f) => `  ${task}\t${f.at || "-"}\t${f.summary}\t${file}`)] : []),
   ].join("\n") + "\n");
 }
@@ -593,7 +585,7 @@ const USAGE = `orch：编排模式的固定步骤
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
   orch result <run> <task> <role>               读这个角色最新一轮的结果文件并核对格式；远程 worker 写错机器时指出来；
                                                 评审结果先逐条核对验收点、提交号和证据，不合格退出 1；
-                                                合格的后面跟 orch 判的结论（通过 / 要修 / 结论不算数 / 没评成）；
+                                                合格的后面跟 orch 判的结论（通过 / 要修 / 有验收点没验 / 结论不算数 / 没评成）；
                                                 只读角色（read_only）改了目录时退出码 4，结论作废；
                                                 评审要修、而且在打转或到了轮数上限时退出码 6，照提示换做法
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
@@ -601,8 +593,17 @@ const USAGE = `orch：编排模式的固定步骤
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
         5 在 worker 里运行（worker 不向下派工）；6 修复在打转，或评审到了轮数上限；64 参数错误`;
 
-const COMMANDS: Record<string, (args: readonly string[]) => void> = {
-  config: cmdConfig, init: cmdInit, mode: cmdMode, plan: cmdPlan, ready: cmdReady, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,
+const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly spec: ArgSpec }> = {
+  config: { run: cmdConfig, spec: { pos: 0 } },
+  init: { run: cmdInit, spec: { pos: 1, opts: ["mode"] } },
+  mode: { run: cmdMode, spec: { pos: 2 } },
+  plan: { run: cmdPlan, spec: { pos: 1 } },
+  ready: { run: cmdReady, spec: { pos: 1 } },
+  spawn: { run: cmdSpawn, spec: { pos: 3, opts: ["brief", "title", "base", "sha", "task-brief", "skill", "on", "model", "effort"], bools: ["allow-overlap"] } },
+  deliver: { run: cmdDeliver, spec: { pos: 3, opts: ["brief", "skill", "on"] } },
+  stage: { run: cmdStage, spec: { pos: 3 } },
+  result: { run: cmdResult, spec: { pos: 3 } },
+  clean: { run: cmdClean, spec: { pos: 1, bools: ["dry-run"] } },
 };
 
 export function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): number {
@@ -612,13 +613,14 @@ export function main(argv: readonly string[], env: Record<string, string | undef
     return 5;
   }
   const [cmd, ...rest] = argv;
-  const fn = cmd ? COMMANDS[cmd] : undefined;
-  if (!fn) { process.stdout.write(USAGE + "\n"); return cmd && cmd !== "help" && cmd !== "--help" ? 64 : 0; }
+  const command = cmd ? COMMANDS[cmd] : undefined;
+  if (!command) { process.stdout.write(USAGE + "\n"); return cmd && cmd !== "help" && cmd !== "--help" ? 64 : 0; }
   try {
-    fn(rest);
+    command.run(parseArgs(rest, command.spec));
     return 0;
   } catch (e) {
     process.stderr.write(`orch ${cmd}: ${e instanceof Error ? e.message : String(e)}\n`);
+    if (e instanceof UsageError) return 64;
     return e instanceof Exit ? e.code : 1;
   }
 }

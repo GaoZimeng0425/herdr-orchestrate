@@ -49,6 +49,32 @@ describe("judgeReview", () => {
     expect(only(judgeReview(review({ verdict: "type-check-only" })))).toEqual({ judgement: "pass", why: expect.stringContaining("type-check-only"), fix: [], minor: [] });
   });
 
+  describe("acceptance points the reviewer could not check", () => {
+    const pass = { n: 1, status: "pass", evidence: "看过" };
+    const open = { n: 2, status: "unverifiable", reason: "没有真机" };
+
+    test("one of them is enough to not be a pass", () => {
+      expect(only(judgeReview(review({ coverage: [pass, open] })))).toMatchObject({ judgement: "unverified", unverified: [{ n: 2, reason: "没有真机" }] });
+      expect(only(judgeReview(review({ verdict: "type-check-only", coverage: [pass, open] }))).judgement).toBe("unverified");
+    });
+
+    test("a point without a usable number still counts", () => {
+      expect(only(judgeReview(review({ coverage: [pass, { ...open, n: "2" }] })))).toMatchObject({ judgement: "unverified", unverified: [{ reason: "没有真机" }] });
+    });
+
+    test("all points checked is a pass", () => {
+      expect(only(judgeReview(review({ coverage: [pass] }))).judgement).toBe("pass");
+    });
+
+    test("fixes come first, and the open points are still listed", () => {
+      expect(only(judgeReview(review({ findings: [finding("major", "没处理未登录")], coverage: [open] })))).toMatchObject({ judgement: "fix", unverified: [{ n: 2, reason: "没有真机" }] });
+    });
+
+    test("a blocked verification stays blocked", () => {
+      expect(only(judgeReview(review({ verdict: "verifier-blocked", coverage: [open] }))).judgement).toBe("blocked");
+    });
+  });
+
   test("an unknown severity is reported instead of being sorted into a bucket", () => {
     expect(judgeReview(review({ findings: [finding("minor", "小事"), finding("critical", "合进去就崩")] }))).toBe('findings 第 2 条的 severity 是 "critical"，只能是 blocker / major / minor');
   });

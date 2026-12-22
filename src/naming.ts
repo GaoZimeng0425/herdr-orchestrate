@@ -17,9 +17,31 @@ function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
-export function terminalName(run: string, task: string, role: string): string {
-  const name = ["orch", slug(run), slug(task), slug(role)].filter(Boolean).join("-");
-  return name.slice(0, 32).replace(/-+$/, "");
+// hc 的规定：终端名最多 32 个字符，活着的终端不能重名
+const NAME_MAX = 32;
+const ROLE_MAX = 16;
+const HASH_LEN = 4;
+
+export interface WorkerId {
+  readonly repo: string;
+  readonly run: string;
+  readonly task: string;
+  /** 带轮次，比如 reviewer2 */
+  readonly role: string;
+}
+
+/**
+ * 前面几段给人看，去掉了 hc 不认的字符，太长还会截短，都可能让两个 worker 看起来一样；末尾 4 位由原文算出，靠它不重名。
+ * 放不下时先丢 run：终端本来就挂在协调者下面。
+ */
+export function terminalName(w: WorkerId): string {
+  const join = (...parts: string[]) => parts.filter(Boolean).join("-");
+  const cut = (s: string, max: number) => s.slice(0, max).replace(/-+$/, "");
+  const hash = Bun.hash(JSON.stringify([w.repo, w.run, w.task, w.role])).toString(36).slice(-HASH_LEN).padStart(HASH_LEN, "0");
+  const full = join("orch", slug(w.run), slug(w.task), slug(w.role), hash);
+  if (full.length <= NAME_MAX) return full;
+  const tail = join(cut(slug(w.role), ROLE_MAX), hash);
+  return join("orch", cut(slug(w.task), NAME_MAX - "orch--".length - tail.length), tail);
 }
 
 export function tabTitle(task: string, title: string, stage: string): string {

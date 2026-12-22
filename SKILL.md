@@ -53,6 +53,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
      - 退出码 1 → 提示里写明是哪种、怎么做：不合格的（验收点没逐条交代、发现没有证据、提交号对不上）打回重评，不裁定；格式不对的让它只改格式、不改结论地重写。
      - 要修 → 把它列的条目写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。同一份 fix 里不夹 minor；minor 按它列的行抄进 `followups.md`，留到收尾一次修。
      - 通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`。它提醒了「只做了类型检查」的，按 brief 判断改没改行为：改了行为的要高于 type-check-only 才算 verified。
+     - 有验收点没验 → 不记成通过。换个能验的办法把列出来的几条补验完（自己跑、换一台有条件的机器重评），补验的证据记进 `ledger.tsv` 再算通过；怎么都验不了的，交给用户定。
      - 结论不算数 → 验证被环境挡住的，资源空出来后重评，不记成通过；评审者停下来问了的，写 answer 文件回答。
      - 没评成 → 按 failure.md 处理这个评审者。
      - 退出码 6（修复在打转，或评审到了轮数上限）→ 按 failure.md 的「修复循环」换做法，不要再照常派一轮修复。
