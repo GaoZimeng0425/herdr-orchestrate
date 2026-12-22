@@ -360,3 +360,21 @@ test("a result handed in again word for word still counts", () => {
   expect(ok(rig.orch("result", "r", "A", "implementer"))).not.toContain("还没交新的");
   expect(wait("1").out).not.toContain("A 的");
 });
+
+test("a dialog that keeps the task from being sent is reported at once", () => {
+  rig.stub("hc", rig.liveHc().replace('{"started":true}', '{"started":false}'));
+  build();
+  world({ t91: { state: "live", turn: 0, status: { state: "blocked" } } });
+  expect(wait("1").out).toContain("要处理：");
+});
+
+test("a worker that stops right after it was sent something is looked at as soon as that can be trusted", () => {
+  build();
+  // 发出去 13 秒了，再过 2 秒就能信它的状态；不能等到下一次每分钟的自查
+  rig.editRun((s) => JSON.parse(JSON.stringify(s), (k, v) => (k === "owes" ? Date.now() - 13_000 : v)));
+  world({ t91: { state: "live", turn: 3, status: { state: "done" } } });
+  expect(wait("30").out).toMatch(/A.*implementer.*没交结果/);
+  const asked = [...rig.sh(["cat", `${rig.root}/hc2.log`]).out.matchAll(/--timeout (\d+)/g)].map((m) => Number(m[1]));
+  expect(asked.length).toBeGreaterThan(0);
+  expect(Math.max(...asked)).toBeLessThanOrEqual(3);
+});

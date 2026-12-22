@@ -109,6 +109,10 @@ export function cmdFix(args: Args): void {
       : `评审没有列出要修的，不知道让它修什么：把要修的写成文件，用 --note <文件> 带上`);
   }
 
+  // 没有新的要修，补充说明也发过：就是同一条命令又跑了一遍
+  const noteHash = note ? Bun.hash(note).toString(36) : undefined;
+  if (items.length === 0 && before.some((f) => f.note === noteHash)) throw new Exit(1, `这份补充说明${resend}`);
+
   const conflicts = fixingConflicts(repo, runName, cfg, task, args.bool.has("allow-overlap"));
   if (conflicts.length > 0) throw new Exit(1, conflicts.join("\n"));
 
@@ -116,7 +120,6 @@ export function cmdFix(args: Args): void {
   const via = viaOf(cfg, w);
   const file = writeNumbered(dir, task, "fix", fixText(task, dir, w, sources, note, plan?.tasks.find((t) => t.id === task)?.verify ?? "", replyAddress(s.coordinator, via)));
   const name = file.slice(dir.length + 1);
-  if (before.some((f) => f.file === name)) throw new Exit(1, `${name} ${resend}`);
   const loop = sources.map((x) => fixLoopProblem(cfg, s, task, x.role, x.review, `${dir}/results`)).find(Boolean);
   if (loop) throw new Exit(6, `${loop}\n要修的清单写在 ${file}，没有发`);
   const rounds = before.filter((f) => f.of.length > 0).length;
@@ -132,7 +135,7 @@ export function cmdFix(args: Args): void {
   // 没确认送达的也记下：它可能收到了，再跑一次 orch fix 不能又发一遍
   updateState(repo, runName, (now) => {
     const latest = now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w;
-    return withWorker(now, task, { ...owing(latest), ...(old ? { ignored: old } : {}), fixes: [...before, { file: name, of: sources.map((x) => x.key) }] });
+    return withWorker(now, task, { ...owing(latest), ...(old ? { ignored: old } : {}), fixes: [...before, { file: name, of: sources.map((x) => x.key), ...(noteHash ? { note: noteHash } : {}) }] });
   });
   if (sent.state === "unsure") throw new Exit(3, `hc send 没有确认送达：${sent.detail}；先 hc read ${w.address} 看它收到没有。确认没收到，才运行 orch fix ${runName} ${task} --again（原来带的 --note 照带）`);
   process.stdout.write(`已发给 ${w.address}（${w.role}）：${file}\n`);

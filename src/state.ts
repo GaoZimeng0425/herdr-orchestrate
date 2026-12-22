@@ -37,7 +37,7 @@ export interface Worker {
   /** 任务发过一次，但 hc 没确认送达：可能收到了 */
   readonly unsure?: boolean;
   /** 给它发过的修复：哪份文件，里面是哪几份评审（地址:结果的指纹）的条目 */
-  readonly fixes?: readonly { readonly file: string; readonly of: readonly string[] }[];
+  readonly fixes?: readonly { readonly file: string; readonly of: readonly string[]; /** 带的补充说明（指纹） */ readonly note?: string }[];
   /** 起它时用的 brief 和额外的 skill，orch deliver 补发时用 */
   readonly brief?: string;
   readonly skills?: readonly string[];

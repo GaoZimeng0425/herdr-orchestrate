@@ -110,6 +110,17 @@ test("what was waived with orch accept does not come back in a later fix", () =>
   expect(rig.store("briefs/A-fix1.md")).not.toContain("标错的");
 });
 
+test("running the very same fix again sends nothing", () => {
+  build();
+  toFixing(1, "甲");
+  rig.put(".orch/r/briefs/n.md", "补充");
+  expect(rig.orch("fix", "r", "A", "--note", ".orch/r/briefs/n.md").err).toBe("");
+  const again = rig.orch("fix", "r", "A", "--note", ".orch/r/briefs/n.md");
+  expect(again.code).toBe(1);
+  expect(again.err).toContain("已经发过");
+  expect(sent()).toHaveLength(1);
+});
+
 test("the same note is not sent twice", () => {
   build();
   toFixing(1, "甲");

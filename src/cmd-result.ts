@@ -103,7 +103,8 @@ const tell = (s: RunState, w: Worker | undefined, task: string, role: string, te
 /** 那台上有没有欠账之后写的同名文件。比的是「多久以前写的」，两台的时钟不一样也不要紧；GNU 和 macOS 的 stat 写法不同，都试。 */
 function writtenThere(place: Place, path: string, owes: number): boolean {
   const r = runAt(place, ["sh", "-c", 'm=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1") && echo $(($(date +%s) - m))', "_", path]);
-  return r.code === 0 && r.out !== "" && Number(r.out) * 1000 <= Date.now() - owes;
+  // 两边都只到整秒，跨秒时会多算 1 秒，让出来
+  return r.code === 0 && r.out !== "" && (Number(r.out) - 1) * 1000 <= Date.now() - owes;
 }
 
 const strayHint = (s: RunState, w: Worker, task: string, role: string): string =>

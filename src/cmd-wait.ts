@@ -25,6 +25,8 @@ interface Seen {
   readonly line: string;
   /** 同一件事的记号：为它叫醒过一次，就不再为它返回 */
   readonly key: string;
+  /** 刚发过，hc 的状态还不能信：过这么多毫秒再看 */
+  readonly recheck?: number;
 }
 
 type Info = TerminalInfo & { readonly turn?: number; readonly status_ms?: number | null; readonly exit_code?: number | null };
@@ -55,11 +57,14 @@ function look(run_: string, dir: string, task: string, w: Worker): readonly Seen
 
   const fresh = unread(dir, task, w, state === "booting");
   const age = Date.now() - (w.owes ?? 0);
-  const settling = w.owes !== undefined && age < (w.delivered ? SETTLE_MS.sent : SETTLE_MS.unsent);
+  const rest = w.owes === undefined ? 0 : (w.delivered ? SETTLE_MS.sent : SETTLE_MS.unsent) - age;
+  // 任务没发出去又停在对话框上的，orch spawn 不会再等它，现在就要处理
+  const settling = rest > 0 && state !== "exited" && (w.delivered || state !== "blocked");
   const busy = seen("busy", `${who}${w.owes ? ` ${Math.round(age / 60_000)} 分钟` : ""}`);
   // 交了的先读，别的读完再说；它可能还没收工，那就还算在干活
   if (fresh) return [seen("news", `${who} 交了结果：orch result ${run_} ${task} ${w.role}`, `result:${fresh}`), ...(state === "booting" ? [busy] : [])];
-  if (state === "booting" || (settling && state !== "exited")) return [busy];
+  if (state === "booting") return [busy];
+  if (settling) return [{ ...busy, recheck: rest }];
   // 不欠结果的，闲着、退出了都不用管；要用它的时候（orch fix）再查
   if (w.owes === undefined) return [];
 
@@ -126,7 +131,8 @@ export function cmdWait(args: Args): void {
       return;
     }
     const began = Date.now();
-    why = hcWait(Math.min(left, LAP_SECONDS));
+    const soon = seen.flatMap((x) => (x.recheck === undefined ? [] : [Math.ceil(x.recheck / 1000)]));
+    why = hcWait(Math.min(left, LAP_SECONDS, ...soon));
     // hc 马上就返回的，歇一下再看，不空转
     if (why !== "message" && Date.now() - began < 1000) Bun.sleepSync(1000);
   }
