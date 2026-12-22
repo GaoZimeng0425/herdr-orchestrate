@@ -17,8 +17,9 @@ const USAGE = `orch：编排模式的固定步骤
                                                 建 worktree、起 worker、命名、等就绪、发任务；--model / --effort 只换这一个 worker；
                                                 result = "review" 的角色必须带 --sha 和 --task-brief：任务 brief 的验收点由 orch 抽出来附给 worker；
                                                 按计划拦：依赖没到 verified、或在跑的任务在改同一批文件就不起（后者只拦会改文件的角色，带 --allow-overlap 放行）；
-                                                评审轮数到了 max_review_rounds 就拒绝再起；
-                                                起来以后把任务记成 running（评审是 review）；--retry 表示上次失败了重派，attempts 加一
+                                                那台在途的任务到了 max_parallel 就不起新的（已经在途的任务起评审、换人修不受影响）；
+                                                失败到了 max_attempts、或任务已经记成 failed / abandoned 就不起；评审轮数到了 max_review_rounds 就拒绝再起；
+                                                起来以后把任务记成 running（评审是 review）；--retry 表示上次失败了重派，attempts 加一（上一个自己报了失败的，不带也算）
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
   orch result <run> <task> <role>               读这个角色最新一轮的结果文件并核对格式；远程 worker 写错机器时指出来；
@@ -28,8 +29,8 @@ const USAGE = `orch：编排模式的固定步骤
                                                 只读角色（read_only）改了目录时退出码 4，结论作废；
                                                 评审要修、而且在打转或到了轮数上限时退出码 6，照提示换做法
   orch accept <run> <task> --reason <依据>      orch 不敢自己判通过的（补验完的、只做了类型检查的、评审标错了的、调研），由你确认成 verified
-  orch mark <run> <task> <landed|failed|abandoned|fixing>
-                                                已合并 / 熔断 / 放弃 / 改判成要修，记进 units.tsv
+  orch mark <run> <task> <landed|failed|abandoned|fixing|ready>
+                                                已合并 / 熔断 / 放弃 / 改判成要修 / 用户要重开熔断或放弃了的（attempts 清零），记进 units.tsv
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；

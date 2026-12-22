@@ -6,6 +6,9 @@ import type { Judgement } from "./verdict";
 /** 账本里的结论。前几个来自评审的判定；stale 评的不是分支最新的提交；unchecked 找不到分支，没法确认是不是最新；tainted 评审者的目录被改过；accepted 协调者确认 */
 export type Conclusion = Exclude<Judgement, "failed"> | "stale" | "unchecked" | "tainted" | "accepted";
 
+/** 评审已经结束，只等协调者或用户确认的结论 */
+export const DECIDING: readonly string[] = ["unverified", "confirm", "unchecked", "tainted"] satisfies Conclusion[];
+
 export const LEDGER_HEADER = "task\tbranch\thead_sha\tverdict\tconclusion\tby\tevidence";
 
 export interface LedgerRow {

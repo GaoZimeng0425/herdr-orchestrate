@@ -45,7 +45,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 循环，直到完成条件满足：
 
-1. **补位**：先 `orch ready <run>` 看各状态有几个、现在能起哪些（依赖到了 verified、没有在跑的任务在改同一批文件、没超过 `max_parallel`），把列出来的用 `orch spawn` 起起来；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。编排中途加任务，写进 `plan.toml`，再跑一次 `orch plan <run>`。
+1. **补位**：先 `orch ready <run>` 看各状态有几个、现在能起哪些（依赖到了 verified、没有在跑的任务在改同一批文件、没超过 `max_parallel`），把列出来的用 `orch spawn` 起起来（可以并行起，超出名额的它会拒绝，退出码 1，等有任务到 verified 再起）；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。编排中途加任务，写进 `plan.toml`，再跑一次 `orch plan <run>`。
 2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**。状态和评审结论由 `orch` 记进 `units.tsv` 和 `ledger.tsv`（`spawn`、`result` 自动记，另有下面的 `accept`、`mark`），你不手改这两个文件：
    - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>`；任务 brief 的验收点由 orch 抽出来附给 reviewer。
@@ -58,11 +58,11 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
      - 结论不算数 → 验证被环境挡住的，资源空出来后重评，不记成通过；评审者停下来问了的，写 answer 文件回答。
      - 没评成 → 按 failure.md 处理这个评审者。
      - 退出码 6（修复在打转，或评审到了轮数上限）→ 按 failure.md 的「修复循环」换做法，不要再照常派一轮修复。
-     - 你认为某条严重度标错了（major 其实不影响行为，或 minor 其实会出错），按级别：plan 写进 `gates.md` 问用户，auto、bypass 自己改判并记进 `decisions.tsv`；改判以后没有要修的了，用 `orch accept` 记成通过，理由写哪一条、为什么；反过来，验过的又要改，用 `orch mark <run> <task> fixing`，再照「要修」办。
+     - 你认为某条严重度标错了（major 其实不影响行为，或 minor 其实会出错），按级别：plan 写进 `gates.md` 问用户，auto、bypass 自己改判并记进 `decisions.tsv`；改判以后没有要修的了，用 `orch accept` 记成通过，理由写哪一条、为什么；反过来，验过的又要改，用 `orch mark <run> <task> fixing`，再照「要修」办；它提示「先别发修复」（验过以后名额或文件给了别的任务）的，等到了再发。
    - 调研回来：没有评审这一步，抽查出处后 `orch accept`。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，按当前级别处理（modes.md）：plan 一律转给用户，auto 推不出才问，bypass 自己答并记下。**不替用户确认任何对外或不可逆的事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
-4. 合并了、熔断了、放弃了，用 `orch mark <run> <task> landed|failed|abandoned` 记（改判成要修是 `fixing`）。tab 名跟着状态自动改；想显示别的阶段用 `orch stage`。
+4. 合并了、熔断了、放弃了，用 `orch mark <run> <task> landed|failed|abandoned` 记（改判成要修是 `fixing`；用户明确说要重开熔断或放弃了的，是 `ready`）。tab 名跟着状态自动改；想显示别的阶段用 `orch stage`。
 5. 一个事件处理完，用一行告诉用户：计数、变化、待拍板事项。级别只决定要不要等用户回话，不决定说不说。
 
 不要轮询、不要写等待循环、不要当场细看 diff：要看就派 reviewer。

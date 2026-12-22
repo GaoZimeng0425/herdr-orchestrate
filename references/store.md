@@ -72,13 +72,13 @@ verify = "bun test src/profile"
 | `orch spawn` | 评审 → `review`；其余 → `running`，并填好 `branch`、`worktree`、`terminal`、`brief`。给别的任务帮忙的只读角色（比如实现前先调研）不动这一行 |
 | `orch result` 读到评审 | 通过 → `verified`（只有 `review` 状态的才变，又派出去改的不算）；要修 → `fixing`；其余等你处理，不变 |
 | `orch accept` | `verified` |
-| `orch mark` | `landed` / `failed` / `abandoned`；改判成要修是 `fixing` |
+| `orch mark` | `landed` / `failed` / `abandoned`；改判成要修是 `fixing`；用户要重开熔断或放弃了的是 `ready`，`attempts` 清零 |
 
 `orch ready` 和 `orch spawn` 按这张表的 `state` 判断一个任务能不能起。
 
 加这项之前建的账本（`run.json` 里没有 `tracked`）`orch` 不记，照旧手工改 `units.tsv` 和 `ledger.tsv`。
 
-`deps` 多个用逗号分开。`attempts` 只记失败后的重新派发，起的时候带 `--retry` 才加一：同一任务换角色（实现→评审）、换阶段（提案→实现）、修复轮都不带。
+`deps` 多个用逗号分开。`attempts` 只记失败后的重新派发，起的时候带 `--retry`、或者上一个同角色的 worker 自己报了失败，才加一：同一任务换角色（实现→评审）、换阶段（提案→实现）、修复轮都不带。
 
 state 取值：`pending`（依赖未满足）→ `ready` → `running` → `review` → `fixing` → `verified` → `landed`；终态另有 `failed`、`abandoned`。`verified`、`landed` 算依赖已满足；`running`、`review`、`fixing` 算还占着文件。
 

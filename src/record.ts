@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, relative } from "node:path";
 import { lastVerdict, ledgerLine, patchUnit, stateAfterReview, unitRow, type Conclusion, type LedgerRow, type UnitRow } from "./ledger";
 import { replaceFile, withLock } from "./lock";
-import { loadState, saveState, storeDir, withWorker, type RunState, type Worker } from "./state";
+import { currentWorkers, loadState, saveState, storeDir, withTask, withWorker, type RunState, type Worker } from "./state";
 
 // 记账：把 orch 自己知道的事写进 units.tsv 和 ledger.tsv。只管 tracked 的编排；旧账本由协调者手工记，这里不碰。
 
@@ -25,6 +25,8 @@ export interface Spawned {
   readonly branch: string;
   readonly brief: string;
   readonly retry: boolean;
+  /** 这次才占上名额，见 gate.ts。先后从过闸门那一刻算，不是从这里算 */
+  readonly fresh: boolean;
 }
 
 /** worker 起来了：记它的地址，任务进入 running 或 review。这时任务还没送达，但它已经占着目录了。 */
@@ -32,11 +34,12 @@ export function recordSpawn(repo: string, run: string, worker: Worker, f: Spawne
   const dir = storeDir(repo, run);
   withLock(dir, () => {
     const s = loadState(repo, run);
-    const withTab = { ...s, tasks: { ...s.tasks, [f.task]: { title: f.title, tab, workers: s.tasks[f.task]?.workers ?? [] } } };
+    const withTab = { ...s, tasks: { ...s.tasks, [f.task]: { ...s.tasks[f.task], title: f.title, tab, workers: s.tasks[f.task]?.workers ?? [], ...(f.fresh ? { since: s.starting?.find((x) => x.pid === process.pid)?.at ?? Date.now() } : {}) } } };
     const next = withWorker(withTab, f.task, worker);
     // 先算好再写：表读不出来时，run.json 也不留下半截
     const units = s.tracked ? unitsAfterSpawn(readUnits(dir), dir, worker, f) : undefined;
-    saveState(next);
+    // 记成在跑了，闸门那里占的位置就还回去
+    saveState(s.starting ? { ...next, starting: s.starting.filter((x) => x.pid !== process.pid) } : next);
     if (units !== undefined) replaceFile(`${dir}/units.tsv`, units);
   });
 }
@@ -74,6 +77,8 @@ export interface Read {
   /** results/ 下的文件名和内容 */
   readonly file: string;
   readonly text: string;
+  /** worker 自己报了失败 */
+  readonly failed: boolean;
   /** 评审的结论；不是评审、或者评审者没评成，就没有 */
   readonly verdict?: { readonly conclusion: Conclusion; readonly depth: string; readonly sha: string };
   /** 实现者报的分支：不是 orch 建的 worktree，只能听它说。只读角色报的不算 */
@@ -110,7 +115,10 @@ export function recordResult(repo: string, run: string, worker: Worker, r: Read)
     if (r.verdict) appendVerdict(dir, { task: r.task, branch, head_sha: r.verdict.sha, verdict: r.verdict.depth, conclusion: r.verdict.conclusion, by: w.address, evidence: `results/${r.file}` });
     const next = stateAfterReview(state, conclusion);
     if (row && (next !== state || branch !== row.branch)) replaceFile(`${dir}/units.tsv`, patchUnit(units, r.task, { state: next, branch }));
-    saveState(withWorker(s, r.task, { ...w, recorded: { hash, ...(conclusion ? { conclusion } : {}) } }));
+    // 验过的又要修，名额和文件从现在起重新排
+    const t = s.tasks[r.task];
+    const back = next === "fixing" && state === "verified";
+    saveState(withWorker(back && t ? withTask(s, r.task, { ...t, since: Date.now() }) : s, r.task, { ...w, recorded: { hash, ...(conclusion ? { conclusion } : {}), ...(r.failed ? { failed: true } : {}) } }));
     return { ...(saved ? { archive: saved } : {}), state: next, moved: next !== state };
   });
 }
@@ -133,7 +141,7 @@ export function acceptable(repo: string, run: string, task: string, readOnly: (r
   const open = code ? ["review", "fixing", "verified"] : ["running", "review", "fixing", "verified"];
   if (code && !last) throw new Error(`任务 ${task} 还没有评审结论，不能直接确认。先起评审，再运行 orch result ${run} ${task} reviewer`);
   if (!open.includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，没有在等确认`);
-  if (!code && !s.tasks[task]?.workers.some((w) => w.recorded)) throw new Error(`任务 ${task} 还没有交结果，先运行 orch result ${run} ${task} ${row.role}`);
+  if (!code && !currentWorkers(s.tasks[task]).some((w) => w.recorded)) throw new Error(`任务 ${task} 还没有交结果，先运行 orch result ${run} ${task} ${row.role}`);
   return { row, last };
 }
 
@@ -149,8 +157,8 @@ export function acceptTask(repo: string, run: string, task: string, reason: stri
   });
 }
 
-/** orch 看不见、只能由协调者说的：合并了、熔断了、放弃了，或者改判成要修 */
-export const MARKS = ["landed", "failed", "abandoned", "fixing"] as const;
+/** orch 看不见、只能由协调者说的：合并了、熔断了、放弃了、改判成要修，或者用户要重开熔断、放弃了的 */
+export const MARKS = ["landed", "failed", "abandoned", "fixing", "ready"] as const;
 export type Mark = (typeof MARKS)[number];
 
 export function markTask(repo: string, run: string, task: string, mark: Mark): void {
@@ -160,6 +168,11 @@ export function markTask(repo: string, run: string, task: string, mark: Mark): v
     if (mark === "landed" && row.state !== "verified") throw new Error(`任务 ${task} 现在是 ${row.state}，只有 verified 的能记成 landed`);
     if (mark === "fixing" && !["review", "verified"].includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，只有评审过的能改判成 fixing`);
     if (mark !== "landed" && row.state === "landed") throw new Error(`任务 ${task} 已经 landed，不能改成 ${mark}`);
-    replaceFile(`${dir}/units.tsv`, patchUnit(units, task, { state: mark }));
+    if (mark === "ready" && !["failed", "abandoned"].includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，只有 failed 和 abandoned 的能重开`);
+    const s = loadState(repo, run);
+    const t = s.tasks[task];
+    if (mark === "fixing" && t && row.state === "verified") saveState(withTask(s, task, { ...t, since: Date.now() }));
+    if (mark === "ready" && t) saveState(withTask(s, task, { ...t, reopened: Object.fromEntries(t.workers.map((w) => [w.role, Math.max(...t.workers.filter((x) => x.role === w.role).map((x) => x.attempt))])) }));
+    replaceFile(`${dir}/units.tsv`, patchUnit(units, task, { state: mark, ...(mark === "ready" ? { attempts: "0" } : {}) }));
   });
 }

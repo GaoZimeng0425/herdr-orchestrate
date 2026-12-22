@@ -27,13 +27,33 @@ export interface Worker {
   /** 起它时附上的验收点（任务 brief 的 ACCEPTANCE）。升级前起的 worker 没有这一项，它的结果内容就不查 */
   readonly acceptance?: readonly string[];
   /** orch result 上次记过账的那份结果：内容的指纹，和当时的结论。同一份再读不重复记 */
-  readonly recorded?: { readonly hash: string; readonly conclusion?: string };
+  readonly recorded?: { readonly hash: string; readonly conclusion?: string; /** 它自己报了失败 */ readonly failed?: boolean };
+}
+
+/** 一个正在跑的 orch spawn 占的位置。进程不在了就作废，见 gate.ts。 */
+export interface Start {
+  readonly task: string;
+  readonly role: string;
+  readonly machine?: string;
+  /** 来帮忙的只读角色：不占名额，只防同一个被起两次 */
+  readonly helper?: boolean;
+  readonly pid: number;
+  readonly at: number;
 }
 
 export interface TaskState {
   readonly title: string;
   readonly tab?: string;
   readonly workers: readonly Worker[];
+  /** 从什么时候起占着名额和文件。撞上了，后来的等先来的：最早的那个总能往前走，不会互相等死 */
+  readonly since?: number;
+  /** 用户重开过的任务：重开时每个角色起到了第几个。评审轮数、失败都从这之后算 */
+  readonly reopened?: Readonly<Record<string, number>>;
+}
+
+/** 重开之后起的 worker；没重开过就是全部。 */
+export function currentWorkers(t: TaskState | undefined): readonly Worker[] {
+  return (t?.workers ?? []).filter((w) => w.attempt > (t?.reopened?.[w.role] ?? 0));
 }
 
 export interface RunState {
@@ -47,6 +67,8 @@ export interface RunState {
   readonly planned?: boolean;
   /** true：units.tsv 的状态和 ledger.tsv 由 orch 记。旧账本没有这一项，照旧由协调者手工记 */
   readonly tracked?: boolean;
+  /** 过了闸门、还没记成在跑的 */
+  readonly starting?: readonly Start[];
   readonly tasks: Readonly<Record<string, TaskState>>;
 }
 

@@ -3,38 +3,22 @@ import { basename, resolve } from "node:path";
 import type { Args } from "./args";
 import { acceptanceItems } from "./brief";
 import { parseEffort, resolveRole } from "./config";
-import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, loadPlan, loadUnits, need, repoRoot, skillsAt } from "./context";
+import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, need, repoRoot, skillsAt, unitsText } from "./context";
+import { admit } from "./gate";
+import { unitRow } from "./ledger";
 import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
 import { buildMessage } from "./message";
 import { fill, paneTitle, tabTitle, terminalName } from "./naming";
-import { readinessOf } from "./plan";
 import { launchArgv, readiness, type TerminalInfo } from "./ready";
 import { recordSpawn } from "./record";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { foreignResultPaths, resultName } from "./results";
 import { snapshotAt } from "./snapshot";
-import { loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
+import { currentWorkers, loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
 import { json, run } from "./sys";
 import { rename, tabAlive } from "./window";
 
 // 起 worker：过闸门、建 worktree、起终端、等就绪、发任务。
-
-/**
- * 起 worker 之前按计划拦两道：新账本必须先有计划；计划里的任务，依赖没到 verified、或者有在跑的任务在改同一批文件，就不起。
- * 文件这一道只拦会改文件的角色：评审、调研不改文件，不用等。
- */
-function guardPlan(runName: string, repo: string, task: string, planned: boolean | undefined, allowOverlap: boolean, readOnly: boolean): void {
-  if (planned === false) throw new Exit(1, `编排 ${runName} 还没有计划：把任务写进 ${storeDir(repo, runName)}/plan.toml（格式见 references/store.md），运行 orch plan ${runName}，再来起 worker`);
-  if (!planned) return;
-  const plan = loadPlan(repo, runName);
-  const units = loadUnits(repo, runName);
-  const r = readinessOf(plan, units, task, allowOverlap || readOnly);
-  if (r?.state === "waits") {
-    // --allow-overlap 只放行得了文件互斥，放行不了依赖：这句提示只在等文件时给
-    const files = readinessOf(plan, units, task, true)?.state === "ready";
-    throw new Exit(1, `任务 ${task} 现在不能起，${r.why}。orch ready ${runName} 看现在能起哪些${files ? "；确认要同时改，带 --allow-overlap" : ""}`);
-  }
-}
 
 function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined): void {
   if (mode === "none") return;
@@ -124,8 +108,11 @@ function prepare(args: Args, phase: "spawn" | "deliver") {
   const role = resolveRole(cfg, roleName, { model: opt.model?.[0], effort: opt.effort?.[0] === undefined ? undefined : parseEffort(opt.effort[0]) });
   const state = loadState(repo, runName);
   const prevTask = state.tasks[task];
-  // 同一任务的评审、修复默认跟着上一个 worker 的机器：评审要看得到实现者的分支
-  const machine = opt.on?.[0] ?? prevTask?.workers.at(-1)?.machine;
+  // 补发跟着要补的那个 worker；新起的默认跟着实现者的机器：分支在那台，评审和修复都要用它。
+  // 旧账本的 terminal 是手工填的，不靠它，照旧跟着上一个 worker
+  const owner = state.tracked ? unitRow(unitsText(repo, runName), task)?.terminal : undefined;
+  const follow = phase === "deliver" ? prevTask?.workers.findLast((w) => w.role === roleName) : prevTask?.workers.find((w) => w.address === owner);
+  const machine = opt.on?.[0] ?? (follow ?? prevTask?.workers.at(-1))?.machine;
   const place = placeFor(cfg, repo, HOME, machine);
   const skills = skillsAt(place, [...role.skills, ...(opt.skill ?? [])]);
   if (skills.missing.length > 0) throw new Exit(1, `skill 找不到：${skills.missing.join(", ")}（查找顺序：${place.repo}/.claude/skills → ${place.home}/.claude/skills${machine ? `，在 ${machine} 上` : ""}）`);
@@ -145,14 +132,14 @@ function prepare(args: Args, phase: "spawn" | "deliver") {
 export function cmdSpawn(args: Args): void {
   const p = prepare(args, "spawn");
   const { state: state0, prevTask, place } = p;
-  guardPlan(p.runName, p.repo, p.task, p.state.planned, p.bool.has("allow-overlap"), p.role.read_only);
   // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
-  const reviewedTimes = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
-  if (isReview(p.role) && reviewedTimes >= p.cfg.defaults.max_review_rounds) {
-    throw new Exit(1, `任务 ${p.task} 已经评审了 ${reviewedTimes} 轮，到了 max_review_rounds，不再起评审。剩下的要修的条目由你逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户。裁定完，分支没有新提交的 orch accept，有的 orch mark 成 abandoned、由新任务接着改；一轮合格的结论都没有的，orch mark 成 failed`);
+  const sameRole = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
+  const rounds = currentWorkers(prevTask).filter((w) => w.role === p.roleName).length;
+  if (isReview(p.role) && rounds >= p.cfg.defaults.max_review_rounds) {
+    throw new Exit(1, `任务 ${p.task} 已经评审了 ${rounds} 轮，到了 max_review_rounds，不再起评审。剩下的要修的条目由你逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户。裁定完，分支没有新提交的 orch accept，有的 orch mark 成 abandoned、由新任务接着改；一轮合格的结论都没有的，orch mark 成 failed`);
   }
   const title = p.opt.title?.[0] ?? prevTask?.title ?? need(undefined, "--title <任务短名>（第一次起这个任务时必填）");
-  const attempt = (prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0) + 1;
+  const attempt = sameRole + 1;
   const vars = { repo: basename(p.repo), task: p.task, run: p.runName, role: p.roleName };
   const baseDir = resolve(place.repo, fill(p.cfg.defaults.worktree_dir, vars));
   const dir = p.role.worktree === "none" ? place.repo
@@ -161,6 +148,10 @@ export function cmdSpawn(args: Args): void {
   // 按评审校验的角色记下被评提交的 tree，orch result 用它认出「修了又绕回原样」。提交本身 prepare 里已经查实了；
   // 放在建 worktree 之前：取不到就直接报错，不留下一个空 worktree
   const tree = p.review ? reviewedTree(place, p.review.sha) : undefined;
+  const { retry, fresh } = admit(p.repo, p.runName, p.cfg, {
+    task: p.task, role: p.roleName, machine: place.machine, review: isReview(p.role), readOnly: p.role.read_only,
+    retry: p.bool.has("retry"), allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,
+  });
   makeWorktree(place, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
   // 只读角色的目录快照要在 worker 起来之前拍，它才是「起跑时的样子」
   const snapshot = p.role.read_only ? snapshotAt(place, dir) : undefined;
@@ -179,7 +170,7 @@ export function cmdSpawn(args: Args): void {
   const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(p.review ?? {}) };
   try {
     recordSpawn(p.repo, p.runName, worker, {
-      task: p.task, title, role: p.roleName, review: isReview(p.role), readOnly: p.role.read_only, brief: p.briefPath, retry: p.bool.has("retry"),
+      task: p.task, title, role: p.roleName, review: isReview(p.role), readOnly: p.role.read_only, brief: p.briefPath, retry, fresh,
       branch: p.role.worktree === "branch" ? fill(p.cfg.defaults.branch, vars) : "",
     }, tab);
   } catch (e) {

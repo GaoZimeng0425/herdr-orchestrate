@@ -30,11 +30,11 @@
 #   max_parallel      这台的并发上限（不写就用 defaults.max_parallel）
 #   shell             起 worker 用的 shell（默认 /bin/zsh，以 -lic 启动拿到 .zshrc 里的 PATH）
 # 结果文件仍写在本机账本：orch 会告诉远程 worker 用 hc file write --on <coordinator> 写回来。
-# 同一任务的评审、修复默认跟着上一个 worker 的机器，评审才看得到实现者的分支。
+# 同一任务的评审、修复默认跟着实现者的机器，才看得到它的分支。
 
 [defaults]
-max_parallel = 4
-max_attempts = 3                           # 同一任务连续失败几次就熔断
+max_parallel = 4                           # 同时在途的任务数（每台各算），满了 orch spawn 不起新的
+max_attempts = 3                           # 同一任务累计失败几次就熔断，orch spawn 不再重派
 max_review_rounds = 5                      # 同一任务最多评审几轮。到了 orch 不再起评审，由协调者逐条裁定剩下的条目（见 references/failure.md 的修复循环）
 landing = "stack"                          # auto 级别下的落地方式。stack：用户合并；full：评审通过后由协调者合并（需用户授权）。plan 固定 stack，bypass 固定 full。项目 .orch.toml 里只能写 stack
 # mode = "auto"                            # 编排级别 plan / auto / bypass，见 references/modes.md。不写时协调者在定框时问用户。只能写在这里，项目 .orch.toml 里写会报错

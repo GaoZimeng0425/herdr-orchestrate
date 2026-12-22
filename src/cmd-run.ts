@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Args } from "./args";
 import { resolveRole, resolveSkills, type Config } from "./config";
-import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt } from "./context";
+import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, unitsText } from "./context";
+import { deciding, limitOf, occupied, startingIn, withStarting } from "./gate";
 import { LEDGER_HEADER } from "./ledger";
 import { replaceFile, withLock } from "./lock";
 import { landingFor, parseRunMode, pickRunMode } from "./mode";
@@ -86,7 +87,7 @@ export function cmdInit(args: Args): void {
   // 拿着锁重新读：别的命令可能刚改过它
   const saved = withLock(dir, () => {
     const now = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : undefined;
-    const next: RunState = { run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
+    const next: RunState = { ...(now?.starting ? { starting: now.starting } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
     saveState(next);
     return next;
   });
@@ -143,10 +144,20 @@ export function cmdReady(args: Args): void {
   const runName = need(args.pos[0], "run 名");
   const repo = repoRoot();
   const plan = loadPlan(repo, runName);
-  const units = loadUnits(repo, runName);
-  const busy = units.filter((u) => BUSY_STATES.includes(u.state)).length;
-  const limit = loadConfig(repo).defaults.max_parallel;
-  const full = busy >= limit;
+  const cfg = loadConfig(repo);
+  const s = loadState(repo, runName);
+  const units = withStarting(loadUnits(repo, runName), startingIn(s));
+  const busy = occupied(cfg, s, unitsText(repo, runName));
+  // 旧账本照旧只数总数：它的状态是手工记的，分不清在哪台
+  const places = [undefined, ...(s.tracked ? Object.keys(cfg.machines) : [])].map((machine) => {
+    const count = s.tracked ? busy.filter((o) => o.machine === machine).length : units.filter((u) => BUSY_STATES.includes(u.state)).length;
+    return { name: machine ?? "本机", count, limit: limitOf(cfg, machine), full: count >= limitOf(cfg, machine) };
+  });
+  const full = places.every((p) => p.full);
+  const load = places.length === 1
+    ? `在跑 ${places[0]!.count} 个，上限 ${places[0]!.limit}${full ? "，已经满了，等有任务到 verified 再起" : ""}。`
+    : `在跑：${places.map((p) => `${p.name} ${p.count}/${p.limit}${p.full ? "（满了）" : ""}`).join("、")}。`;
+  const toDecide = s.tracked ? units.filter((u) => deciding(s, u.id, u.state)).map((u) => u.id) : [];
   const can: string[] = [];
   const waits: string[] = [];
   const outside: string[] = [];
@@ -160,7 +171,8 @@ export function cmdReady(args: Args): void {
   const counts = [...Map.groupBy(units, (u) => u.state)].map(([state, us]) => `${state} ${us.length}`);
   process.stdout.write([
     `共 ${units.length} 个任务：${counts.join("、")}。`,
-    `在跑 ${busy} 个，上限 ${limit}${full ? "，已经满了，等有任务到 verified 再起" : ""}。`,
+    load,
+    ...(toDecide.length > 0 ? [`等确认的先处理，它们占着名额：${toDecide.join("、")}。`] : []),
     ...(can.length > 0 ? [`现在可以起${full ? "（等腾出名额）" : ""}：`, ...can] : ["现在没有可以起的。"]),
     ...(waits.length > 0 ? ["等着：", ...waits] : []),
     ...(outside.length > 0 ? [`不在计划里，不查依赖和文件：${outside.join("、")}`] : []),

@@ -16,8 +16,8 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 
 配了 `[machines.<名>]`（见 roles.toml 文件头）后，`--on <名>` 把 worker 起在那台：worktree、skill 路径都在那台解析，tab 开在那台的 Herdr 空间。
 
-- 同一任务后续的评审、修复不写 `--on` 就跟着上一个 worker 的机器。换机器要显式写 `--on`，并且那台得先拿到分支。
-- 每台在跑的 worker 不超过该机的 `max_parallel`，本机按 `defaults.max_parallel`。
+- 同一任务后续的评审、修复不写 `--on` 就跟着实现者的机器，分支在那台（升级前建的账本是跟着上一个 worker）。换机器要显式写 `--on`，并且那台得先拿到分支；从另一台换回本机写 `--on ""`。
+- 每台在途的任务（running、review、fixing）不超过该机的 `max_parallel`，本机按 `defaults.max_parallel`，由 `orch spawn` 拦。数的是任务不是 worker：同一任务的评审、换人修复不另占名额；评审换到另一台，就两台各占一个：评完要修还得回实现者那台。任务从起到 verified 一直占着名额，等确认、等用户拍板的也占，所以先处理它们；`orch ready` 会列出来。名额或文件撞上时，后占上的等先占上的：验过又退回 `fixing` 的从退回那一刻重新排。
 - 那台第一次打开这个仓库会弹「信任此目录」，处理方式同下面退出码 2。
 - 机器失联时 `orch config` 会报出来；起之前先跑一次。
 
@@ -33,6 +33,9 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
   - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
   - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研）不受这一道拦。
+  - 那台的名额满了（`max_parallel`）：报错里列了占着的任务，等其中一个到 verified。名额对新编排生效，旧账本（升级前建的）照旧自己数。
+  - 失败到了 `max_attempts`，或任务已经是 `failed` / `abandoned`：见 failure.md 的「重试」。
+  - 另一个 `orch` 命令刚给这个任务起了同一个角色：不用再起。
   - `result = "review"` 的角色（评审）：缺 `--sha` 或 `--task-brief` 是 64；`--sha` 不是那台仓库里的提交、任务 brief 的 ACCEPTANCE 栏切不出验收点是 1。这些都起不了评审。
 
 `orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，照提示打回重评，不裁定（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 有验收点没验 / 待确认 / 结论不算数 / 没评成）、各严重度的条数、fix 文件里要写的条目、`followups.md` 要抄的行。最后一行写它记了什么账、下一步做什么。照这一段行动，不用回去数 findings。

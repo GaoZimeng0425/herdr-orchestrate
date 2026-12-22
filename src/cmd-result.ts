@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import type { Args } from "./args";
 import { resolveRole, type Config } from "./config";
 import { Exit, HOME, fullShaAt, isReview, loadConfig, need, readOnlyIn, repoRoot } from "./context";
+import { fixingConflicts } from "./gate";
 import { unitRow, type Conclusion, type UnitRow } from "./ledger";
 import { detectLoop, type Round } from "./loop";
 import { MARKS, acceptTask, acceptable, changesCode, markTask, recordResult, type Mark, type Recorded } from "./record";
@@ -9,7 +10,7 @@ import { placeFor, runAt } from "./remote";
 import { pickResult, resultName } from "./results";
 import { reviewProblems } from "./review";
 import { diffSnapshots, snapshotAt } from "./snapshot";
-import { loadState, storeDir, type RunState, type Snapshot, type Worker } from "./state";
+import { currentWorkers, loadState, storeDir, type RunState, type Snapshot, type Worker } from "./state";
 import { fixFingerprint, judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
 import { showStage } from "./window";
 
@@ -63,6 +64,7 @@ export function cmdResult(args: Args): void {
     if (review && typeof review !== "string") {
       printReview(review, runName, task, found, w?.acceptance ?? [], s.tracked ?? false, recorded?.conclusion);
       printRecorded(recorded, runName, task);
+      if (recorded?.moved && recorded.state === "fixing") fixingConflicts(repo, runName, cfg, task).forEach((line) => process.stdout.write(`${line}\n`));
       // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法
       if (review.judgement === "fix") fixLoopCheck(s, task, roleName, review, dir);
     } else {
@@ -100,7 +102,7 @@ function settle(repo: string, cfg: Config, s: RunState, r: ReadResult, override:
   const judged = r.review && r.review.judgement !== "failed" && r.parsed.outcome === "succeeded" ? r.review.judgement : undefined;
   const conclusion = judged === undefined ? undefined : override ?? conclusionFor(repo, cfg, s, r, judged, sha);
   const recorded = recordResult(repo, r.runName, r.w, {
-    task: r.task, role: r.roleName, file: r.found, text: r.text,
+    task: r.task, role: r.roleName, file: r.found, text: r.text, failed: r.parsed.outcome === "failed",
     ...(conclusion ? { verdict: { conclusion, depth: str(r.parsed.verdict), sha } } : {}),
     ...(readOnlyIn(cfg)(r.roleName) ? {} : { branch: str(r.parsed.branch) }),
   });
@@ -176,8 +178,8 @@ function earlierFingerprint(task: string, role: string, attempt: number, dir: st
 
 /** 要修的结论出来后看两件事：是不是在打转，是不是到了轮数上限。是就退出 6，协调者按 failure.md 的「修复循环」换做法。 */
 function fixLoopCheck(s: RunState, task: string, roleName: string, review: Review, dir: string): void {
-  const rounds = (s.tasks[task]?.workers ?? []).filter((w) => w.role === roleName).sort((a, b) => a.attempt - b.attempt);
-  const round = rounds.at(-1)?.attempt ?? rounds.length;
+  const rounds = currentWorkers(s.tasks[task]).filter((w) => w.role === roleName).sort((a, b) => a.attempt - b.attempt);
+  const round = (rounds.at(-1)?.attempt ?? rounds.length) - (s.tasks[task]?.reopened?.[roleName] ?? 0);
   const loop = detectLoop(
     // 同一个提交重评，上次又没得出「要修」（被环境挡住、结果不合格），不是打转：中间没有叫人修过
     rounds.slice(0, -1).map((w): Round => {
@@ -237,8 +239,9 @@ export function cmdMark(args: Args): void {
   if (!MARKS.includes(mark as Mark)) throw new Exit(64, `只能记成 ${MARKS.join(" / ")}，现在是 ${mark}。verified 由 orch result 或 orch accept 记`);
   const repo = repoRoot();
   markTask(repo, runName, task, mark as Mark);
-  const stage: Partial<Record<Mark, string>> = { failed: "failed", abandoned: "已放弃", fixing: "修复" };
+  const stage: Partial<Record<Mark, string>> = { failed: "failed", abandoned: "已放弃", fixing: "修复", ready: "重开" };
   const shown = stage[mark as Mark];
   if (shown) showStage(loadState(repo, runName), task, shown);
-  process.stdout.write(`${task} 记成 ${mark}\n`);
+  const conflicts = mark === "fixing" ? fixingConflicts(repo, runName, loadConfig(repo), task) : [];
+  process.stdout.write([`${task} 记成 ${mark}`, ...conflicts].join("\n") + "\n");
 }

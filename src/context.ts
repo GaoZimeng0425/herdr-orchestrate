@@ -48,10 +48,12 @@ export function loadPlan(repo: string, runName: string): Plan {
   return parsed.plan;
 }
 
-export const loadUnits = (repo: string, runName: string): Unit[] => {
+export const unitsText = (repo: string, runName: string): string => {
   const path = `${storeDir(repo, runName)}/units.tsv`;
-  return existsSync(path) ? parseUnits(readFileSync(path, "utf8")) : [];
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
 };
+
+export const loadUnits = (repo: string, runName: string): Unit[] => parseUnits(unitsText(repo, runName));
 
 /** 把提交号在这里写成全长；不是这台仓库里的提交返回 undefined。end-of-options：提交号出自模型，不能被当成选项。 */
 export function fullShaAt(place: Place, sha: string): string | undefined {
