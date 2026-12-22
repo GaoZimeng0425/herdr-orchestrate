@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { replaceFile, withLock } from "./lock";
 import type { RunMode } from "./mode";
 
 /** 目录在某一刻的样子，见 snapshot.ts：HEAD 和没提交的改动清单。 */
@@ -25,6 +26,8 @@ export interface Worker {
   readonly tree?: string;
   /** 起它时附上的验收点（任务 brief 的 ACCEPTANCE）。升级前起的 worker 没有这一项，它的结果内容就不查 */
   readonly acceptance?: readonly string[];
+  /** orch result 上次记过账的那份结果：内容的指纹，和当时的结论。同一份再读不重复记 */
+  readonly recorded?: { readonly hash: string; readonly conclusion?: string };
 }
 
 export interface TaskState {
@@ -42,6 +45,8 @@ export interface RunState {
   readonly mode?: RunMode;
   /** false：orch init 之后还没 orch plan，不起 worker；true：计划校验过了。旧账本没有这一项，不要求计划 */
   readonly planned?: boolean;
+  /** true：units.tsv 的状态和 ledger.tsv 由 orch 记。旧账本没有这一项，照旧由协调者手工记 */
+  readonly tracked?: boolean;
   readonly tasks: Readonly<Record<string, TaskState>>;
 }
 
@@ -56,7 +61,16 @@ export function loadState(repo: string, run: string): RunState {
 
 export function saveState(s: RunState): void {
   mkdirSync(storeDir(s.repo, s.run), { recursive: true });
-  writeFileSync(statePath(s.repo, s.run), JSON.stringify(s, null, 2) + "\n");
+  replaceFile(statePath(s.repo, s.run), JSON.stringify(s, null, 2) + "\n");
+}
+
+/** 改 run.json 都走这里：拿着锁重新读一遍再改，不拿先前读到的旧样子写回去。 */
+export function updateState(repo: string, run: string, change: (s: RunState) => RunState): RunState {
+  return withLock(storeDir(repo, run), () => {
+    const next = change(loadState(repo, run));
+    saveState(next);
+    return next;
+  });
 }
 
 export function withTask(s: RunState, id: string, task: TaskState): RunState {

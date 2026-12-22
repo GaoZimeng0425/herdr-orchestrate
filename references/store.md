@@ -8,14 +8,15 @@
 | `run.json` | `orch` 命令 | 级别（`mode`）、有没有计划（`planned`）、worker 地址、worktree、tab；只读角色起跑时的目录快照；评审检出的提交和它的代码指纹；你只读，换级别用 `orch mode` |
 | `standing.md` | 协调者 | 常驻指令（见 brief.md） |
 | `plan.toml` | 协调者 | 计划：任务、依赖、能改的路径；`orch plan` 校验（见下面） |
-| `units.tsv` | `orch plan` 追加任务行，协调者改 state、填其余列 | 一个任务一行，原地更新 |
+| `units.tsv` | `orch` 命令 | 一个任务一行，原地更新；你只读 |
 | `briefs/` | 协调者 | `<task>-<attempt>.md` 起 worker 的 brief；`<task>-review-<n>.md` 评审 brief；`<task>-fix<n>.md`、`-answer<n>.md`、`-note<n>.md` 发给在跑的 worker 的追加内容（见 protocol.md） |
-| `results/<task>-<role>-<n>.json`，及同目录的 `.md` | 该任务这个角色的 worker | 结果文件，n 是这个角色第几次起 worker，每轮评审各留一份；`orch result` 读最新一轮。brief 里不要自己写结果路径，`orch spawn` 会拒绝。调研报告、要长说明的问题另写 `.md`（`<task>-<role>-q<n>.md`） |
+| `results/<task>-<role>-<n>.json`，及同目录的 `.md` | 该任务这个角色的 worker | 结果文件，n 是这个角色第几次起 worker，每轮评审各留一份；`orch result` 读最新一轮，每次读到新内容另存一份到 `results/history/<task>-<role>-<n>.<k>.json`，修复覆盖了原文件也找得回上一版。brief 里可以引用已经有的结果文件，不要自己指定 worker 往哪写，`orch spawn` 会拒绝。调研报告、要长说明的问题另写 `.md`（`<task>-<role>-q<n>.md`） |
 | `followups.md` | 协调者 | 评审裁定为 minor、留到收尾一次修的条目：任务、文件:行、一句话、来自哪份结果文件 |
-| `ledger.tsv` | 协调者（抄自 reviewer 结果） | 评审结论 |
+| `ledger.tsv` | `orch` 命令 | 评审结论和协调者的确认，只追加；你只读 |
 | `gates.md` | 协调者 | 等用户拍板的事项 |
 | `decisions.tsv` | 协调者 | 决策日志，格式按 show-me-your-work skill |
-| `status.md` | 协调者，每次从 units.tsv + ledger.tsv **重新生成** | 给人看的现状 |
+
+看现状用 `orch ready <run>`，不另存一份会过期的。
 
 ## plan.toml
 
@@ -64,11 +65,20 @@ verify = "bun test src/profile"
 
 列：`id  title  role  deps  state  branch  worktree  terminal  attempts  brief`
 
-任务行由 `orch plan` 按计划追加，`id`、`title`、`role`、`deps`、`state` 填好：没有依赖的是 `ready`，有依赖的是 `pending`。已有的行它不动。之后这张表归你：改 `state`，起了 worker 填 `branch`、`worktree`、`terminal`、`brief`。
+任务行由 `orch plan` 按计划追加：没有依赖的是 `ready`，有依赖的是 `pending`，已有的行不动。之后每一步由命令推进：
 
-`orch ready` 和 `orch spawn` 按这张表的 `state` 判断一个任务能不能起，所以先记账再行动：任务实际还在改，表里已经写了 `verified`，和它改同一批文件的任务就会被放出来。
+| 命令 | 状态 |
+|---|---|
+| `orch spawn` | 评审 → `review`；其余 → `running`，并填好 `branch`、`worktree`、`terminal`、`brief`。给别的任务帮忙的只读角色（比如实现前先调研）不动这一行 |
+| `orch result` 读到评审 | 通过 → `verified`（只有 `review` 状态的才变，又派出去改的不算）；要修 → `fixing`；其余等你处理，不变 |
+| `orch accept` | `verified` |
+| `orch mark` | `landed` / `failed` / `abandoned`；改判成要修是 `fixing` |
 
-`deps` 多个用逗号分开。`attempts` 只记失败后的重新派发：同一任务换角色（实现→评审）、换阶段（提案→实现）、修复轮都不加。
+`orch ready` 和 `orch spawn` 按这张表的 `state` 判断一个任务能不能起。
+
+加这项之前建的账本（`run.json` 里没有 `tracked`）`orch` 不记，照旧手工改 `units.tsv` 和 `ledger.tsv`。
+
+`deps` 多个用逗号分开。`attempts` 只记失败后的重新派发，起的时候带 `--retry` 才加一：同一任务换角色（实现→评审）、换阶段（提案→实现）、修复轮都不带。
 
 state 取值：`pending`（依赖未满足）→ `ready` → `running` → `review` → `fixing` → `verified` → `landed`；终态另有 `failed`、`abandoned`。`verified`、`landed` 算依赖已满足；`running`、`review`、`fixing` 算还占着文件。
 
@@ -86,13 +96,17 @@ state 取值：`pending`（依赖未满足）→ `ready` → `running` → `revi
 
 reviewer 另加 `"verdict"`、`"findings":[{"file","line","severity","summary","evidence"}]` 和 `"coverage":[{"n","status","evidence","reason"}]`（逐条对照任务 brief 的验收点，写法见 roles/reviewer.md）；`orch result` 读评审结果时会逐条核对。
 
-`orch result` 核对格式：task 对得上、outcome、verdict、severity 都是规定的取值，不对就退出码 1，让 worker 只改格式、不改结论地重写。评审的结论由它判，照它打出来的那段行动：有 blocker 或 major、或者 verdict 是 `verifier-failed`，是要修；`verifier-blocked`、评审者自己报 failed 或 blocked，是结论不算数；没有要修的、但 coverage 里有 `unverifiable`，是有验收点没验，不算通过；其余通过。minor 它会列成可以直接抄进 `followups.md` 的行。
+`orch result` 核对格式：task 对得上、outcome、verdict、severity 都是规定的取值，不对就退出码 1，让 worker 只改格式、不改结论地重写。评审的结论由它判，照它打出来的那段行动：有 blocker 或 major、或者 verdict 是 `verifier-failed`，是要修；`verifier-blocked`、评审者自己报 failed 或 blocked，是结论不算数；没有要修的、但 coverage 里有 `unverifiable`，是有验收点没验，不算通过；只做了类型检查（`type-check-only`）的，是待确认；其余通过。minor 它会列成可以直接抄进 `followups.md` 的行。
 
 ## ledger.tsv
 
-列：`task  branch  head_sha  verdict  by  evidence`
+列：`task  branch  head_sha  verdict  conclusion  by  evidence`
+
+`verdict` 是评审者报的验证深度，`conclusion` 是能不能算通过，两件事分开记。
 
 verdict 取值：`live-verified`（在真实界面/真机上验证过）、`unit-test-verified`、`type-check-only`、`verifier-blocked`、`verifier-failed`。
+
+conclusion 取值：`pass` 通过、`fix` 要修、`unverified` 有验收点没验、`confirm` 只做了类型检查、`blocked` 验证被挡、`stale` 评的不是分支最新的提交、`unchecked` 找不到任务的分支所以没法确认是不是最新、`tainted` 评审者的目录被改过、`accepted` 协调者确认（`evidence` 是理由）。只有 `pass` 和 `accepted` 算通过。
 
 - 结论绑定 head SHA：**分支一有新 commit，旧结论作废**，重新评审。
 - CI 绿只是证据之一，不算结论。改行为的任务要高于 `type-check-only` 才算 verified。

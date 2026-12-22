@@ -45,8 +45,8 @@ describe("judgeReview", () => {
     expect(only(judgeReview({ outcome: "blocked", questions: ["要不要改接口？"] }))).toMatchObject({ judgement: "blocked", fix: [], minor: [] });
   });
 
-  test("a pass that only type-checked says so", () => {
-    expect(only(judgeReview(review({ verdict: "type-check-only" })))).toEqual({ judgement: "pass", why: expect.stringContaining("type-check-only"), fix: [], minor: [] });
+  test("a review that only type-checked is left for the coordinator to confirm", () => {
+    expect(only(judgeReview(review({ verdict: "type-check-only" })))).toEqual({ judgement: "confirm", why: expect.stringContaining("type-check-only"), fix: [], minor: [] });
   });
 
   describe("acceptance points the reviewer could not check", () => {

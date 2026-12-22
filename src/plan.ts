@@ -254,7 +254,7 @@ export function parseUnits(text: string): Unit[] {
 }
 
 /** 制表符和换行会撑破一行，换成空格。 */
-const cell = (value: string): string => value.replace(/[\t\r\n]+/g, " ");
+export const cell = (value: string): string => value.replace(/[\t\r\n]+/g, " ");
 
 /** orch plan 往 units.tsv 追加的新行：没有依赖的可以直接起（ready），有依赖的等（pending）。其余几列留给协调者。 */
 export function unitsLine(t: PlanTask): string {

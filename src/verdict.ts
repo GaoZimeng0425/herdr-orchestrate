@@ -30,8 +30,8 @@ export interface Unverified {
   readonly reason: string;
 }
 
-/** pass 通过；fix 有要修的；unverified 没发现问题，但有验收点没验；blocked 结论不算数（验证被挡，或评审者停下问了）；failed 评审者自己没评成 */
-export type Judgement = "pass" | "fix" | "unverified" | "blocked" | "failed";
+/** pass 通过；fix 有要修的；unverified 没发现问题，但有验收点没验；confirm 没发现问题，但只做了类型检查，要协调者确认；blocked 结论不算数（验证被挡，或评审者停下问了）；failed 评审者自己没评成 */
+export type Judgement = "pass" | "fix" | "unverified" | "confirm" | "blocked" | "failed";
 
 export interface Review {
   readonly judgement: Judgement;
@@ -85,8 +85,8 @@ export function judgeReview(result: Record<string, unknown>): Review | string {
   if (depth === "verifier-failed") return { judgement: "fix", why: "验证命令没过（verifier-failed）。把结果文件 evidence 里的命令和输出写成 fix，发给原来的实现者", ...lists };
   if (depth === "verifier-blocked") return { judgement: "blocked", why: "验证被环境挡住（verifier-blocked），这个结论不算数。资源空出来后重评，不要记成通过", ...lists };
   if (open.length > 0) return { judgement: "unverified", why: `没有 blocker 和 major，但有 ${open.length} 条验收点没验，不能记成通过。换个能验的办法把它们补验完，或者交给用户定`, ...lists };
-  if (depth === "type-check-only") return { judgement: "pass", why: "没有 blocker 和 major，但只做了类型检查。改行为的任务要高于 type-check-only 才算 verified，这一条 orch 判不了，按 brief 定", ...lists };
-  return { judgement: "pass", why: "没有 blocker 和 major。ledger.tsv 记结论，orch stage <run> <task> done", ...lists };
+  if (depth === "type-check-only") return { judgement: "confirm", why: "没有 blocker 和 major，但只做了类型检查（type-check-only）。没改行为的可以算通过；改了行为的不算，要重评到更深一档。改没改行为 orch 判不了，按 brief 定", ...lists };
+  return { judgement: "pass", why: "没有 blocker 和 major", ...lists };
 }
 
 /** 要修的条目的指纹：位置和一句话，不看大小写和空白，不看顺序和措辞之外的证据。两轮指纹相同就是原地不动。 */

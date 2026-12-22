@@ -3,7 +3,7 @@
 ## 起 worker
 
 ```sh
-orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--allow-overlap]
+orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--allow-overlap] [--retry]
 ```
 
 它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；`detached` 角色检出到 `--sha`，评审必须给 `--sha` 和 `--task-brief`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去（评审的还带上任务 brief 里切出来的验收点）。
@@ -35,13 +35,13 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研）不受这一道拦。
   - `result = "review"` 的角色（评审）：缺 `--sha` 或 `--task-brief` 是 64；`--sha` 不是那台仓库里的提交、任务 brief 的 ACCEPTANCE 栏切不出验收点是 1。这些都起不了评审。
 
-`orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，照提示打回重评，不裁定（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 有验收点没验 / 结论不算数 / 没评成）、各严重度的条数、fix 文件里要写的条目、`followups.md` 要抄的行。照这一段行动，不用回去数 findings。
+`orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，照提示打回重评，不裁定（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 有验收点没验 / 待确认 / 结论不算数 / 没评成）、各严重度的条数、fix 文件里要写的条目、`followups.md` 要抄的行。最后一行写它记了什么账、下一步做什么。照这一段行动，不用回去数 findings。
 
 `orch result` 另有退出码 **4**：结果文件已经打出来了，但这个角色是只读的（roles.toml 里 `read_only = true`，现在是评审和调研），它的目录和起跑时不一样，输出里有改动清单；或者目录现在读不了，输出里是原因。这份结论先别用。
 
 - 清单是它改的：评审结论作废，在干净的检出上重评。
 - 改动落在仓库根目录（调研直接跑在那里）：拿去问用户，不要自己还原。
-- 清单是别人改的（比如你自己刚在仓库根目录动了文件）：结论照常用。
+- 清单是别人改的（比如你自己刚在仓库根目录动了文件）：结论照常用；评审没有要修的，用 `orch accept` 记成通过。
 - 核对只看 HEAD 和没提交改动的清单：被 .gitignore 忽略的文件、本来就没提交的文件又改了内容，这两类看不见。
 - 账本里没记快照的 worker（加这项核对之前起的）不核对，照常退出 0。
 
@@ -51,7 +51,7 @@ worker 里运行任何 `orch` 命令都是退出码 **5**：worker 不向下派�
 
 ## 窗口命名
 
-- tab 名 = 任务 + 阶段：`A 登录接口 · 实现` → `· 评审` → `· 修复 #1` → `A 登录接口 ✓`；熔断是 `✗`。spawn 时自动设置，其他变化用 `orch stage <run> <task> <阶段>`。`orch stage ... done` 会顺便收起 tab，里面的 agent 需要人时它会自己冒出来。
+- tab 名 = 任务 + 阶段：`A 登录接口 · 实现` → `· 评审` → `· 修复 #1` → `A 登录接口 ✓`；熔断是 `✗`。tab 名由 `spawn`、`result`、`accept`、`mark` 跟着状态自动改，想显示别的用 `orch stage <run> <task> <阶段>`。到 verified 时会顺便收起 tab，里面的 agent 需要人时它会自己冒出来。
 - pane 名 = 角色（`实现` / `评审` / `修复` / `调研`），重试带 `#n`。
 - hc 终端名 `orch-<run>-<task>-<role>-<4 位后缀>` 显示在 Agents 侧栏，挂在你下面。hc 限 32 个字符，放不下时去掉 run，还放不下就截短任务和角色；后缀保证不重名，不用为了名字长度改任务 id。
 - 运行状态（working / blocked / done）由 Herdr 的状态点表示，名字里不写。

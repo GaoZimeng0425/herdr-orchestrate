@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, append
 import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { parseArgs, UsageError, type Args, type ArgSpec } from "./args";
-import { parseConfig, parseEffort, resolveRole, resolveSkills, type Config } from "./config";
+import { parseConfig, parseEffort, resolveRole, resolveSkills, type Config, type Role } from "./config";
 import { fill, terminalName, tabTitle, paneTitle, coordinatorTitle } from "./naming";
 import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
 import { foreignResultPaths, pickResult, resultName } from "./results";
@@ -17,7 +17,10 @@ import { readiness, launchArgv, workerRefusal, type TerminalInfo } from "./ready
 import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
 import { checkMachine, existingFiles, mustAt, placeFor, runAt, type Place } from "./remote";
 import { diffSnapshots, snapshotAt } from "./snapshot";
-import { loadState, saveState, storeDir, withTask, withWorker, type RunState, type Snapshot, type Worker } from "./state";
+import { LEDGER_HEADER, unitRow, type Conclusion, type UnitRow } from "./ledger";
+import { MARKS, acceptTask, acceptable, changesCode, markTask, recordResult, recordSpawn, type Mark, type Recorded } from "./record";
+import { loadState, saveState, storeDir, updateState, withWorker, type RunState, type Snapshot, type Worker } from "./state";
+import { replaceFile, withLock } from "./lock";
 
 const SKILL_DIR = resolve(import.meta.dir, "..");
 const HOME = homedir();
@@ -133,15 +136,21 @@ function cmdInit(args: Args): void {
   const excludeText = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
   if (!excludeText.split("\n").includes(".orch/")) appendFileSync(exclude, (excludeText.endsWith("\n") || !excludeText ? "" : "\n") + ".orch/\n");
   ensureFile(`${dir}/standing.md`, "1. worker 只提交到自己的分支，不 push、不合并、不删 worktree；落地由协调者负责。\n2. 只改 brief 的 SCOPE 允许的路径。\n");
-  ensureFile(`${dir}/units.tsv`, "id\ttitle\trole\tdeps\tstate\tbranch\tworktree\tterminal\tattempts\tbrief\n");
-  ensureFile(`${dir}/ledger.tsv`, "task\tbranch\thead_sha\tverdict\tby\tevidence\n");
+  ensureFile(`${dir}/units.tsv`, `${UNITS_HEADER}\n`);
+  ensureFile(`${dir}/ledger.tsv`, `${LEDGER_HEADER}\n`);
   ensureFile(`${dir}/gates.md`, "# 待拍板\n");
   ensureFile(`${dir}/followups.md`, "# 留到收尾修的 minor\n");
   const coordinator = coordinatorAddress();
   const home = findHome(coordinator);
-  // 已有的账本保持原样：没有 planned 这个键的是加计划之前建的，不要求有计划
-  const planned = prev ? prev.planned : false;
-  saveState({ run: runName, repo, space: home.space, coordinator, mode, planned, tasks: prev?.tasks ?? {} });
+  // 已有的账本保持原样：没有 planned 这个键的是加计划之前建的，不要求有计划；没有 tracked 的仍由协调者手工记。
+  // 拿着锁重新读：别的命令可能刚改过它
+  const saved = withLock(dir, () => {
+    const now = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : undefined;
+    const next: RunState = { run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
+    saveState(next);
+    return next;
+  });
+  const { planned } = saved;
   const renamed = rename("tab", home.tab, coordinatorTitle(runName, mode));
   process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, modeSource, planned, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
 }
@@ -153,7 +162,7 @@ function cmdMode(args: Args): void {
   const repo = repoRoot();
   const s = loadState(repo, runName);
   const mode = runModeArg(() => parseRunMode(value));
-  saveState({ ...s, mode });
+  updateState(repo, runName, (now) => ({ ...now, mode }));
   const renamed = rename("tab", findHome(s.coordinator).tab, coordinatorTitle(runName, mode));
   process.stdout.write(JSON.stringify({ run: runName, from: s.mode ?? null, mode, landing: landingFor(mode, loadConfig(repo).defaults.landing), tabRenamed: renamed }) + "\n");
 }
@@ -178,7 +187,7 @@ const loadUnits = (repo: string, runName: string): Unit[] => {
 function cmdPlan(args: Args): void {
   const runName = need(args.pos[0], "run 名");
   const repo = repoRoot();
-  const s = loadState(repo, runName);
+  loadState(repo, runName);
   const dir = storeDir(repo, runName);
   const path = `${dir}/plan.toml`;
   if (!existsSync(path)) throw new Exit(1, `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），再运行 orch plan ${runName}`);
@@ -186,11 +195,14 @@ function cmdPlan(args: Args): void {
   if ("problems" in parsed) throw new Exit(1, planProblems(path, parsed.problems, "改完再运行一次"));
   const plan = parsed.plan;
   const unitsPath = `${dir}/units.tsv`;
-  const before = existsSync(unitsPath) ? readFileSync(unitsPath, "utf8") : "";
-  const have = new Set(parseUnits(before).map((u) => u.id));
-  const added = plan.tasks.filter((t) => !have.has(t.id));
-  if (added.length > 0) writeFileSync(unitsPath, (before === "" ? `${UNITS_HEADER}\n` : before.endsWith("\n") ? before : `${before}\n`) + `${added.map(unitsLine).join("\n")}\n`);
-  saveState({ ...s, planned: true });
+  const added = withLock(dir, () => {
+    const before = existsSync(unitsPath) ? readFileSync(unitsPath, "utf8") : "";
+    const have = new Set(parseUnits(before).map((u) => u.id));
+    const fresh = plan.tasks.filter((t) => !have.has(t.id));
+    if (fresh.length > 0) replaceFile(unitsPath, (before === "" ? `${UNITS_HEADER}\n` : before.endsWith("\n") ? before : `${before}\n`) + `${fresh.map(unitsLine).join("\n")}\n`);
+    return fresh;
+  });
+  updateState(repo, runName, (now) => ({ ...now, planned: true }));
   const overlaps = overlapsIn(plan);
   process.stdout.write([
     `计划通过：${plan.tasks.length} 个任务，${plan.acceptance.length} 条整体验收标准都有任务认领。${added.length > 0 ? `往 units.tsv 追加了 ${added.map((t) => t.id).join("、")}。` : "units.tsv 里都有了。"}`,
@@ -221,7 +233,9 @@ function cmdReady(args: Args): void {
     else if (r.state === "ready") can.push(`  ${u.id}`);
     else waits.push(`  ${u.id}  ${r.why}`);
   }
+  const counts = [...Map.groupBy(units, (u) => u.state)].map(([state, us]) => `${state} ${us.length}`);
   process.stdout.write([
+    `共 ${units.length} 个任务：${counts.join("、")}。`,
     `在跑 ${busy} 个，上限 ${limit}${full ? "，已经满了，等有任务到 verified 再起" : ""}。`,
     ...(can.length > 0 ? [`现在可以起${full ? "（等腾出名额）" : ""}：`, ...can] : ["现在没有可以起的。"]),
     ...(waits.length > 0 ? ["等着：", ...waits] : []),
@@ -282,7 +296,7 @@ function waitReady(s: RunState, task: string, w: Worker, briefPath: string): voi
   }
 }
 
-function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, via: string | undefined): RunState {
+function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, via: string | undefined): void {
   waitReady(s, task, w, briefPath);
   const message = buildMessage({
     task,
@@ -297,9 +311,10 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
   });
   const sent = json<{ started?: boolean }>(["hc", "send", "--json", w.address, message]);
   if (!sent.started) throw new Exit(3, `hc send 没有确认送达：${JSON.stringify(sent)}；先 hc read ${w.address}，不要盲目重发`);
-  const next = withWorker(s, task, { ...w, delivered: true });
-  saveState(next);
-  return next;
+  updateState(s.repo, s.run, (now) => {
+    const latest = now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w;
+    return withWorker(now, task, { ...latest, delivered: true });
+  });
 }
 
 /** 把提交号在这里写成全长；不是这台仓库里的提交返回 undefined。end-of-options：提交号出自模型，不能被当成选项。 */
@@ -343,7 +358,8 @@ function prepare(args: Args, phase: "spawn" | "deliver") {
   if (!existsSync(rulesPath)) throw new Exit(1, `守则文件不存在：${rulesPath}`);
   const briefPath = resolve(need(opt.brief?.[0], "--brief <文件>"));
   if (!existsSync(briefPath)) throw new Exit(1, `brief 文件不存在：${briefPath}`);
-  const foreign = foreignResultPaths(readFileSync(briefPath, "utf8"));
+  // 已经有的结果文件可以引用（评审要看实现者交了什么）；还不存在的，就是在叫 worker 往那里写
+  const foreign = foreignResultPaths(readFileSync(briefPath, "utf8")).filter((p) => !existsSync(`${storeDir(repo, runName)}/${p}`));
   if (foreign.length > 0) throw new Exit(1, `brief 里自己写了结果文件路径：${foreign.join(", ")}。结果路径由 orch 写进 REPORT 段（按轮次分开），从 brief 里删掉它`);
   // 按评审校验的角色：提交号和验收点记进账本、附给 worker；放在最后，它要去 worker 那台的仓库里查提交。
   // 补发的是同一个 worker，用账本里记着的，不再要参数：卡在对话框时给的补发命令只带 --brief
@@ -357,8 +373,8 @@ function cmdSpawn(args: Args): void {
   guardPlan(p.runName, p.repo, p.task, p.state.planned, p.bool.has("allow-overlap"), p.role.read_only);
   // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
   const reviewedTimes = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
-  if (p.role.rules === "reviewer" && reviewedTimes >= p.cfg.defaults.max_review_rounds) {
-    throw new Exit(1, `任务 ${p.task} 已经评审了 ${reviewedTimes} 轮，到了 max_review_rounds，不再起评审。剩下的要修的条目由你逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户`);
+  if (isReview(p.role) && reviewedTimes >= p.cfg.defaults.max_review_rounds) {
+    throw new Exit(1, `任务 ${p.task} 已经评审了 ${reviewedTimes} 轮，到了 max_review_rounds，不再起评审。剩下的要修的条目由你逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户。裁定完，分支没有新提交的 orch accept，有的 orch mark 成 abandoned、由新任务接着改；一轮合格的结论都没有的，orch mark 成 failed`);
   }
   const title = p.opt.title?.[0] ?? prevTask?.title ?? need(undefined, "--title <任务短名>（第一次起这个任务时必填）");
   const attempt = (prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0) + 1;
@@ -386,11 +402,20 @@ function cmdSpawn(args: Args): void {
   const adopt = adoptIds(launched.address);
   const tab = liveTab ?? adopt.tab;
   const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(p.review ?? {}) };
-  const state1 = withWorker(withTask(state0, p.task, { title, tab, workers: prevTask?.workers ?? [] }), p.task, worker);
-  saveState(state1);
+  try {
+    recordSpawn(p.repo, p.runName, worker, {
+      task: p.task, title, role: p.roleName, review: isReview(p.role), readOnly: p.role.read_only, brief: p.briefPath, retry: p.bool.has("retry"),
+      branch: p.role.worktree === "branch" ? fill(p.cfg.defaults.branch, vars) : "",
+    }, tab);
+  } catch (e) {
+    // 没记下来的 worker 谁也看不见，重跑还会再起一个：关掉它。它还没收到任务，没有东西可丢
+    run(["hc", "kill", launched.address]);
+    run(["hc", "rm", launched.address]);
+    throw new Exit(1, `worker 起来了但没能记进账本，已经关掉 ${launched.address}，可以重跑：${e instanceof Error ? e.message : String(e)}`);
+  }
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
   rename("pane", adopt.pane, paneTitle(p.roleName, attempt));
-  deliver(state1, p.task, worker, p.briefPath, p.skills, p.rules, place.via);
+  deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place.via);
   process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true }) + "\n");
 }
 
@@ -405,14 +430,62 @@ function cmdDeliver(args: Args): void {
   process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");
 }
 
+/** tab 名跟着阶段走，done 时顺便收起。窗口只是给人看的，改不成不影响记账。 */
+function showStage(s: RunState, task: string, stage: string): boolean {
+  const t = s.tasks[task];
+  if (!t?.tab) return false;
+  const ok = rename("tab", t.tab, tabTitle(task, t.title, stage));
+  if (stage === "done") run(["herdr-app", "do", "tab.settle", "--id", t.tab]);
+  return ok;
+}
+
+/** 分支最新的提交是不是评审的那个。到实现者那台去查：评审可能起在另一台，那台的分支是旧的。 */
+function branchAt(cfg: Config, s: RunState, task: string, row: UnitRow, sha: string): "same" | "moved" | "unknown" {
+  const owner = s.tasks[task]?.workers.find((w) => w.address === row.terminal);
+  const head = row.branch ? fullShaAt(placeFor(cfg, s.repo, HOME, owner?.machine), `refs/heads/${row.branch}`) : undefined;
+  if (head === undefined) return "unknown";
+  return head === sha ? "same" : "moved";
+}
+
+/** 评审类的角色：结果按评审判定，任务跟着它的结论走。只写了守则、没写 result 的自定义角色也算。 */
+const isReview = (role: Pick<Role, "rules" | "result">): boolean => role.result === "review" || role.rules === "reviewer";
+
+const readOnlyIn = (cfg: Config) => (role: string): boolean => cfg.roles[role]?.read_only ?? false;
+
+/** orch 不敢自己判通过的（没验全、只做了类型检查、评审标错了、调研没有评审），由协调者确认，理由记进账本。 */
+function cmdAccept(args: Args): void {
+  const [runName, task] = [need(args.pos[0], "run"), need(args.pos[1], "task")];
+  const reason = need(args.opt.reason?.[0]?.trim(), "--reason <为什么可以算通过，或补验的证据>");
+  const repo = repoRoot();
+  const cfg = loadConfig(repo);
+  const s = loadState(repo, runName);
+  const seen = acceptable(repo, runName, task, readOnlyIn(cfg));
+  if (seen.last && branchAt(cfg, s, task, seen.row, seen.last.head_sha) === "moved") {
+    throw new Exit(1, `评审的是 ${seen.last.head_sha.slice(0, 12)}，${seen.row.branch} 上已经有新提交，那个结论作废。对最新的提交重新起评审；评审轮数已经用完的，把剩下的另立任务，这个 orch mark 成 abandoned`);
+  }
+  acceptTask(repo, runName, task, reason, readOnlyIn(cfg), seen);
+  showStage(s, task, "done");
+  process.stdout.write(`${task} 记成 verified，理由写进了 ledger.tsv\n`);
+}
+
+function cmdMark(args: Args): void {
+  const [runName, task, mark] = [need(args.pos[0], "run"), need(args.pos[1], "task"), need(args.pos[2], MARKS.join(" / "))];
+  if (!MARKS.includes(mark as Mark)) throw new Exit(64, `只能记成 ${MARKS.join(" / ")}，现在是 ${mark}。verified 由 orch result 或 orch accept 记`);
+  const repo = repoRoot();
+  markTask(repo, runName, task, mark as Mark);
+  const stage: Partial<Record<Mark, string>> = { failed: "failed", abandoned: "已放弃", fixing: "修复" };
+  const shown = stage[mark as Mark];
+  if (shown) showStage(loadState(repo, runName), task, shown);
+  process.stdout.write(`${task} 记成 ${mark}\n`);
+}
+
 function cmdStage(args: Args): void {
   const { pos } = args;
   const [runName, task, stage] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "阶段（文字，或 done / failed）")];
   const s = loadState(repoRoot(), runName);
   const t = s.tasks[task];
   if (!t?.tab) throw new Exit(1, `任务 ${task} 还没有 tab`);
-  const ok = rename("tab", t.tab, tabTitle(task, t.title, stage));
-  if (stage === "done") run(["herdr-app", "do", "tab.settle", "--id", t.tab]);
+  const ok = showStage(s, task, stage);
   process.stdout.write(JSON.stringify({ tab: t.tab, name: tabTitle(task, t.title, stage), renamed: ok }) + "\n");
 }
 
@@ -458,7 +531,7 @@ function cmdResult(args: Args): void {
     const cfg = loadConfig(repo);
     const role = resolveRole(cfg, roleName);
     const problem = resultProblem(parsed, task);
-    const review = !problem && role.rules === "reviewer" ? judgeReview(parsed as Record<string, unknown>) : undefined;
+    const review = !problem && isReview(role) ? judgeReview(parsed as Record<string, unknown>) : undefined;
     const bad = problem ?? (typeof review === "string" ? review : undefined);
     if (bad) {
       throw new Exit(1, [`结果文件格式不对：${dir}/${found}`, bad, `让这个 worker 按守则里的结果文件格式重写，结论不变只改格式：hc send ${w?.address ?? "<它的地址>"} "${task} 指令: 结果文件格式不对，见 ${dir}/${found}"`].join("\n"));
@@ -477,11 +550,24 @@ function cmdResult(args: Args): void {
       }
     }
     process.stdout.write(text.endsWith("\n") ? text : text + "\n");
-    readonlyCheck(task, roleName, w);
+    const read = { runName, task, roleName, w, found, text, parsed: parsed as Record<string, unknown>, review: typeof review === "string" ? undefined : review };
+    const touched = readonlyProblem(task, roleName, w);
+    if (touched) {
+      // 结论先不用，但要留一条：确认目录是别人动的以后，协调者靠它 orch accept
+      const r = settle(repo, cfg, s, read, touched.conclusion);
+      throw new Exit(4, r?.conclusion ? `${touched.message}\n确认是别人改的、评审也没有要修的，运行 orch accept ${runName} ${task} --reason "<谁改的>" 才算通过` : touched.message);
+    }
+    const recorded = settle(repo, cfg, s, read, undefined);
     if (review && typeof review !== "string") {
-      printReview(review, runName, task, found, w?.acceptance ?? []);
+      printReview(review, runName, task, found, w?.acceptance ?? [], s.tracked ?? false, recorded?.conclusion);
+      printRecorded(recorded, runName, task);
       // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法
       if (review.judgement === "fix") fixLoopCheck(s, task, roleName, review, dir);
+    } else {
+      printRecorded(recorded, runName, task);
+      const row = recorded ? unitRow(readFileSync(`${storeDir(repo, runName)}/units.tsv`, "utf8"), task) : undefined;
+      const research = row !== undefined && !changesCode(s, row.role ?? "", task, readOnlyIn(cfg));
+      if (research && (parsed as Record<string, unknown>).outcome === "succeeded") process.stdout.write(`没有评审这一步：抽查出处以后运行 orch accept ${runName} ${task} --reason "<抽查了什么>"\n`);
     }
     return;
   }
@@ -493,25 +579,77 @@ function cmdResult(args: Args): void {
   throw new Exit(1, `结果文件不在本机：${path}\n${hint}`);
 }
 
-/** 只读角色交了结果，看它的目录还是不是起跑时的样子。结果文件已经打出来了，对不上就带清单退出 4。 */
-function readonlyCheck(task: string, role: string, w: Worker | undefined): void {
-  if (!w?.snapshot) return;
+interface ReadResult {
+  readonly runName: string;
+  readonly task: string;
+  readonly roleName: string;
+  readonly w: Worker | undefined;
+  readonly found: string;
+  readonly text: string;
+  readonly parsed: Record<string, unknown>;
+  readonly review: Review | undefined;
+}
+
+/** 把读到的结果记进账本。旧账本（没有 tracked）不记，返回空。override 是判定之外的结论，盖过评审自己的。 */
+function settle(repo: string, cfg: Config, s: RunState, r: ReadResult, override: Conclusion | undefined): (Recorded & { readonly conclusion?: Conclusion }) | undefined {
+  if (!s.tracked || !r.w) return undefined;
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const sha = r.w.sha ?? str(r.parsed.head_sha);
+  const judged = r.review && r.review.judgement !== "failed" && r.parsed.outcome === "succeeded" ? r.review.judgement : undefined;
+  const conclusion = judged === undefined ? undefined : override ?? conclusionFor(repo, cfg, s, r, judged, sha);
+  const recorded = recordResult(repo, r.runName, r.w, {
+    task: r.task, role: r.roleName, file: r.found, text: r.text,
+    ...(conclusion ? { verdict: { conclusion, depth: str(r.parsed.verdict), sha } } : {}),
+    ...(readOnlyIn(cfg)(r.roleName) ? {} : { branch: str(r.parsed.branch) }),
+  });
+  if (recorded.moved) showStage(s, r.task, recorded.state === "verified" ? "done" : `修复 #${r.w.attempt}`);
+  return { ...recorded, conclusion: recorded.conclusion ?? conclusion };
+}
+
+/** 评审的判定只对它评的那个提交算数。要修的不用查：反正要改。没人改过代码的任务没有分支可查。 */
+function conclusionFor(repo: string, cfg: Config, s: RunState, r: ReadResult, judged: Exclude<Judgement, "failed">, sha: string): Conclusion {
+  const row = unitRow(readFileSync(`${storeDir(repo, r.runName)}/units.tsv`, "utf8"), r.task);
+  if (judged === "fix" || !row || !changesCode(s, row.role ?? "", r.task, readOnlyIn(cfg))) return judged;
+  const branch = branchAt(cfg, s, r.task, row, sha);
+  if (branch === "moved") return "stale";
+  return branch === "unknown" && judged === "pass" ? "unchecked" : judged;
+}
+
+/** 记账的结果打一行：任务现在什么状态，还差协调者做什么。 */
+function printRecorded(r: (Recorded & { readonly conclusion?: Conclusion }) | undefined, runName: string, task: string): void {
+  if (!r) return;
+  const todo: Partial<Record<Conclusion, string>> = {
+    stale: "评审之后分支上有新提交，这个结论作废：对最新的提交重新起评审",
+    tainted: `评审者的目录被改过。是它改的就在干净的检出上重评；确认是别人改的，运行 orch accept ${runName} ${task} --reason "<谁改的>"`,
+    unchecked: `找不到任务的分支，没法确认评的是不是最新的提交。核对以后运行 orch accept ${runName} ${task} --reason "<怎么核对的>"`,
+    unverified: `补验完、或用户定了，运行 orch accept ${runName} ${task} --reason "<证据>"`,
+    confirm: `确认没改行为，运行 orch accept ${runName} ${task} --reason "<为什么>"；改了就重评`,
+  };
+  process.stdout.write([
+    `记账：${task} ${r.moved ? "改成" : "现在是"} ${r.state || "（不在 units.tsv 里）"}${r.archive ? `，结果另存在 ${r.archive}` : ""}`,
+    ...(r.conclusion && todo[r.conclusion] ? [`下一步：${todo[r.conclusion]}`] : []),
+  ].join("\n") + "\n");
+}
+
+/** 只读角色交了结果，看它的目录还是不是起跑时的样子。结果文件已经打出来了，对不上就返回清单。改过的（tainted）不能再信；只是读不了的（unchecked），读得到了再查。 */
+function readonlyProblem(task: string, role: string, w: Worker | undefined): { readonly conclusion: "tainted" | "unchecked"; readonly message: string } | undefined {
+  if (!w?.snapshot) return undefined;
   let after: Snapshot;
   try {
     after = snapshotAt(placeFor(loadConfig(repoRoot()), "", "", w.machine), w.worktree);
   } catch (e) {
-    throw new Exit(4, [`任务 ${task} 的 ${role} 是只读角色，但它的目录现在读不了，没法核对它改没改东西，这份结论先别用。`, `目录：${w.worktree}`, `原因：${e instanceof Error ? e.message : String(e)}`].join("\n"));
+    return { conclusion: "unchecked", message: [`任务 ${task} 的 ${role} 是只读角色，但它的目录现在读不了，没法核对它改没改东西，这份结论先别用。`, `目录：${w.worktree}`, `原因：${e instanceof Error ? e.message : String(e)}`].join("\n") };
   }
   const diff = diffSnapshots(w.snapshot, after);
-  if (!diff) return;
-  throw new Exit(4, [
+  if (!diff) return undefined;
+  return { conclusion: "tainted", message: [
     `任务 ${task} 的 ${role} 是只读角色，但它的目录和起跑时不一样，这份结论先别用。`,
     `目录：${w.worktree}`,
     ...(diff.headFrom !== diff.headTo ? [`HEAD：${diff.headFrom} → ${diff.headTo}`] : []),
     ...(diff.appeared.length > 0 ? [`跑的过程中新出现：${diff.appeared.join("、")}`] : []),
     ...(diff.vanished.length > 0 ? [`起跑时有、现在没了：${diff.vanished.join("、")}`] : []),
     "对照这份清单：是它改的，评审结论作废，在干净的检出上重评；改动落在仓库根目录的（调研直接跑在那里），拿去问用户，不要自己还原；是别人改的，结论照常用。",
-  ].join("\n"));
+  ].join("\n") };
 }
 
 /** 被评提交的 tree。在仓库里查，不依赖 worktree；提交号是 prepare 里查实过的全长，认不错。 */
@@ -536,7 +674,12 @@ function fixLoopCheck(s: RunState, task: string, roleName: string, review: Revie
   const rounds = (s.tasks[task]?.workers ?? []).filter((w) => w.role === roleName).sort((a, b) => a.attempt - b.attempt);
   const round = rounds.at(-1)?.attempt ?? rounds.length;
   const loop = detectLoop(
-    rounds.slice(0, -1).map((w): Round => ({ tree: w.tree ?? "", fingerprint: earlierFingerprint(task, roleName, w.attempt, dir) })),
+    // 同一个提交重评，上次又没得出「要修」（被环境挡住、结果不合格），不是打转：中间没有叫人修过
+    rounds.slice(0, -1).map((w): Round => {
+      const fingerprint = earlierFingerprint(task, roleName, w.attempt, dir);
+      const askedFix = s.tracked ? w.recorded?.conclusion === "fix" : fingerprint !== "";
+      return w.sha !== undefined && w.sha === rounds.at(-1)?.sha && !askedFix ? { tree: "", fingerprint: "" } : { tree: w.tree ?? "", fingerprint };
+    }),
     { tree: rounds.at(-1)?.tree ?? "", fingerprint: fixFingerprint(review) },
   );
   if (round >= loadConfig(repoRoot()).defaults.max_review_rounds) {
@@ -555,12 +698,12 @@ function unverifiedLabel(n: number | undefined, acceptance: readonly string[]): 
 }
 
 /** 评审结果后面跟一段 orch 的核对。协调者照这段行动：结论、要修的条目、留到收尾的 minor 都在这里，不用回去数 findings。 */
-function printReview(review: Review, runName: string, task: string, file: string, acceptance: readonly string[]): void {
+function printReview(review: Review, runName: string, task: string, file: string, acceptance: readonly string[], tracked: boolean, conclusion: Conclusion | undefined): void {
   const count = (sev: string) => [...review.fix, ...review.minor].filter((f) => f.severity === sev).length;
-  const head: Record<Judgement, string> = { pass: "通过", fix: "要修", unverified: "有验收点没验", blocked: "结论不算数", failed: "没评成" };
+  const head: Record<Judgement, string> = { pass: "通过", fix: "要修", unverified: "有验收点没验", confirm: "待确认", blocked: "结论不算数", failed: "没评成" };
   process.stdout.write([
     `--- orch 核对 ${file} ---`,
-    `结论：${head[review.judgement]}。${review.why.replaceAll("<run>", runName).replaceAll("<task>", task)}。`,
+    `结论：${conclusion !== undefined && ["stale", "unchecked", "tainted"].includes(conclusion) ? `评审说${head[review.judgement]}，但先不算数` : head[review.judgement]}。${review.why}。${!tracked && ["pass", "confirm"].includes(review.judgement) ? `${review.judgement === "confirm" ? "没改行为的，" : ""}ledger.tsv 记结论，orch stage ${runName} ${task} done。` : ""}`,
     ...(count("blocker") + count("major") + count("minor") > 0 ? [`条数：blocker ${count("blocker")}、major ${count("major")}、minor ${count("minor")}`] : []),
     ...(review.fix.length > 0 ? ["fix 文件里写这些（证据见结果文件的 findings）：", ...review.fix.map((f) => `  [${f.severity}] ${f.at ? `${f.at} ` : ""}${f.summary}`)] : []),
     ...(review.unverified ? ["没验的验收点：", ...review.unverified.map((u) => `  ${unverifiedLabel(u.n, acceptance)}：${u.reason}`)] : []),
@@ -575,19 +718,24 @@ const USAGE = `orch：编排模式的固定步骤
                                                 （配置里有 defaults.mode、或账本里已有级别时可省略 --mode）
   orch mode <run> <plan|auto|bypass>            中途换级别
   orch plan <run>                               校验 .orch/<run>/plan.toml，把新任务追加进 units.tsv；有问题时一次列全
-  orch ready <run>                              现在能起哪些任务、哪些在等谁（依赖没到 verified，或在跑的任务在改同一批文件）
-  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>] [--allow-overlap]
+  orch ready <run>                              各状态有几个任务、现在能起哪些、哪些在等谁（依赖没到 verified，或在跑的任务在改同一批文件）
+  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>] [--allow-overlap] [--retry]
                                                 建 worktree、起 worker、命名、等就绪、发任务；--model / --effort 只换这一个 worker；
                                                 result = "review" 的角色必须带 --sha 和 --task-brief：任务 brief 的验收点由 orch 抽出来附给 worker；
                                                 按计划拦：依赖没到 verified、或在跑的任务在改同一批文件就不起（后者只拦会改文件的角色，带 --allow-overlap 放行）；
-                                                评审轮数到了 max_review_rounds 就拒绝再起
+                                                评审轮数到了 max_review_rounds 就拒绝再起；
+                                                起来以后把任务记成 running（评审是 review）；--retry 表示上次失败了重派，attempts 加一
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
   orch result <run> <task> <role>               读这个角色最新一轮的结果文件并核对格式；远程 worker 写错机器时指出来；
                                                 评审结果先逐条核对验收点、提交号和证据，不合格退出 1；
-                                                合格的后面跟 orch 判的结论（通过 / 要修 / 有验收点没验 / 结论不算数 / 没评成）；
+                                                合格的后面跟 orch 判的结论（通过 / 要修 / 有验收点没验 / 待确认 / 结论不算数 / 没评成）；
+                                                把结论记进 ledger.tsv，通过的记成 verified，要修的记成 fixing；新内容另存进 results/history/；
                                                 只读角色（read_only）改了目录时退出码 4，结论作废；
                                                 评审要修、而且在打转或到了轮数上限时退出码 6，照提示换做法
+  orch accept <run> <task> --reason <依据>      orch 不敢自己判通过的（补验完的、只做了类型检查的、评审标错了的、调研），由你确认成 verified
+  orch mark <run> <task> <landed|failed|abandoned|fixing>
+                                                已合并 / 熔断 / 放弃 / 改判成要修，记进 units.tsv
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
@@ -599,10 +747,12 @@ const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly sp
   mode: { run: cmdMode, spec: { pos: 2 } },
   plan: { run: cmdPlan, spec: { pos: 1 } },
   ready: { run: cmdReady, spec: { pos: 1 } },
-  spawn: { run: cmdSpawn, spec: { pos: 3, opts: ["brief", "title", "base", "sha", "task-brief", "skill", "on", "model", "effort"], bools: ["allow-overlap"] } },
+  spawn: { run: cmdSpawn, spec: { pos: 3, opts: ["brief", "title", "base", "sha", "task-brief", "skill", "on", "model", "effort"], bools: ["allow-overlap", "retry"] } },
   deliver: { run: cmdDeliver, spec: { pos: 3, opts: ["brief", "skill", "on"] } },
   stage: { run: cmdStage, spec: { pos: 3 } },
   result: { run: cmdResult, spec: { pos: 3 } },
+  accept: { run: cmdAccept, spec: { pos: 2, opts: ["reason"] } },
+  mark: { run: cmdMark, spec: { pos: 3 } },
   clean: { run: cmdClean, spec: { pos: 1, bools: ["dry-run"] } },
 };
 
