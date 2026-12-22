@@ -378,7 +378,7 @@ function readonlyCheck(task: string, role: string, w: Worker | undefined): void 
   if (!w?.snapshot) return;
   let after: Snapshot;
   try {
-    after = snapshotAt(placeFor(loadConfig(repoRoot()), HOME, w.machine), w.worktree);
+    after = snapshotAt(placeFor(loadConfig(repoRoot()), "", "", w.machine), w.worktree);
   } catch (e) {
     throw new Exit(4, [`任务 ${task} 的 ${role} 是只读角色，但它的目录现在读不了，没法核对它改没改东西，这份结论先别用。`, `目录：${w.worktree}`, `原因：${e instanceof Error ? e.message : String(e)}`].join("\n"));
   }
