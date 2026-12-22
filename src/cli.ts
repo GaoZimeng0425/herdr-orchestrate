@@ -5,6 +5,7 @@ import { parseConfig, resolveRole, resolveSkills, type Config } from "./config";
 import { fill, terminalName, tabTitle, paneTitle, coordinatorTitle } from "./naming";
 import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
 import { foreignResultPaths, pickResult, resultName } from "./results";
+import { judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
 import { readiness, launchArgv, workerRefusal, type TerminalInfo } from "./ready";
@@ -335,9 +336,19 @@ function cmdResult(args: readonly string[]): void {
   const found = pickResult(task, roleName, w?.attempt, existsSync(dir) ? readdirSync(dir) : []);
   if (found) {
     const text = readFileSync(`${dir}/${found}`, "utf8");
-    try { JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${dir}/${found}`); }
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${dir}/${found}`); }
+    // 评审类的角色（守则是 reviewer.md）结果里带 verdict 和 findings，结论由 orch 判；别的角色只核对基本格式
+    const problem = resultProblem(parsed, task);
+    const reviewer = !problem && resolveRole(loadConfig(repo), roleName).rules === "reviewer";
+    const review = reviewer ? judgeReview(parsed as Record<string, unknown>) : undefined;
+    const bad = problem ?? (typeof review === "string" ? review : undefined);
+    if (bad) {
+      throw new Exit(1, [`结果文件格式不对：${dir}/${found}`, bad, `让这个 worker 按守则里的结果文件格式重写，结论不变只改格式：hc send ${w?.address ?? "<它的地址>"} "${task} 指令: 结果文件格式不对，见 ${dir}/${found}"`].join("\n"));
+    }
     process.stdout.write(text.endsWith("\n") ? text : text + "\n");
     readonlyCheck(task, roleName, w);
+    if (review && typeof review !== "string") printReview(review, task, found);
     return;
   }
   const path = `${dir}/${w ? resultName(task, roleName, w.attempt) : `${task}-${roleName}-<轮次>.json`}`;
@@ -369,6 +380,19 @@ function readonlyCheck(task: string, role: string, w: Worker | undefined): void 
   ].join("\n"));
 }
 
+/** 评审结果后面跟一段 orch 的核对。协调者照这段行动：结论、要修的条目、留到收尾的 minor 都在这里，不用回去数 findings。 */
+function printReview(review: Review, task: string, file: string): void {
+  const count = (sev: string) => [...review.fix, ...review.minor].filter((f) => f.severity === sev).length;
+  const head: Record<Judgement, string> = { pass: "通过", fix: "要修", blocked: "结论不算数", failed: "没评成" };
+  process.stdout.write([
+    `--- orch 核对 ${file} ---`,
+    `结论：${head[review.judgement]}。${review.why.replaceAll("<task>", task)}。`,
+    ...(count("blocker") + count("major") + count("minor") > 0 ? [`条数：blocker ${count("blocker")}、major ${count("major")}、minor ${count("minor")}`] : []),
+    ...(review.fix.length > 0 ? ["fix 文件里写这些（证据见结果文件的 findings）：", ...review.fix.map((f) => `  [${f.severity}] ${f.at ? `${f.at} ` : ""}${f.summary}`)] : []),
+    ...(review.minor.length > 0 ? ["followups.md 抄这些（任务、文件:行、一句话、来自哪份结果文件）：", ...review.minor.map((f) => `  ${task}\t${f.at || "-"}\t${f.summary}\t${file}`)] : []),
+  ].join("\n") + "\n");
+}
+
 const USAGE = `orch：编排模式的固定步骤
 
   orch config                                   合并并校验配置，解析 skill 路径
@@ -379,7 +403,8 @@ const USAGE = `orch：编排模式的固定步骤
                                                 建 worktree、起 worker、命名、等就绪、发任务
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
-  orch result <run> <task> <role>               读这个角色最新一轮的结果文件；远程 worker 写错机器时指出来；
+  orch result <run> <task> <role>               读这个角色最新一轮的结果文件并核对格式；远程 worker 写错机器时指出来；
+                                                评审结果后面跟 orch 判的结论（通过 / 要修 / 结论不算数 / 没评成）；
                                                 只读角色（read_only）改了目录时退出码 4，结论作废
   orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
 
