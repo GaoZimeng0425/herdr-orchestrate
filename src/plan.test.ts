@@ -4,7 +4,7 @@ import { overlaps, overlapsIn, parsePlan, parseUnits, pathKey, readinessOf, UNIT
 // [策略:补测] 这个文件是实现之后补的，不是先红后绿。
 
 const ROLES = { implementer: { read_only: false }, fixer: { read_only: false }, explorer: { read_only: true }, reviewer: { read_only: true } };
-const task = (id: string, over: Record<string, unknown> = {}) => ({ id, title: `${id} 的标题`, role: "implementer", deps: [], files: [`${id}/`], acceptance: [`${id} 能用`], verify: `test ${id}`, ...over });
+const task = (id: string, over: Record<string, unknown> = {}) => ({ id, title: `${id} 的标题`, role: "implementer", deps: [], files: [`${id}/`], verify: `test ${id}`, ...over });
 const q = (v: unknown) => (Array.isArray(v) ? `[${v.map((x) => JSON.stringify(x)).join(", ")}]` : JSON.stringify(v));
 const tasksToml = (tasks: readonly unknown[]) => tasks.map((t) => `[[tasks]]\n${Object.entries(t as Record<string, unknown>).map(([k, v]) => `${k} = ${q(v)}`).join("\n")}`).join("\n");
 const plan = (tasks: unknown[], head = "goal = \"全部 verified\"\n") => parsePlan(`${head}\n${tasksToml(tasks)}\n`, ROLES);
@@ -64,8 +64,11 @@ describe("parsePlan", () => {
     expect(problemsOf(plan([task("a", { files: [] })]))).toContain("tasks[0]（a）：files 是空的");
   });
 
-  test("a task that edits files needs acceptance criteria", () => {
-    expect(problemsOf(plan([task("a", { acceptance: [] })]))).toContain("tasks[0]（a）：acceptance 是空的");
+  test("acceptance points live in the task brief, not in the plan", () => {
+    const text = problemsOf(plan([task("a", { acceptance: ["a 能用"] })]));
+    expect(text).toContain("tasks[0]（a）：多出了不认识的键 acceptance");
+    expect(text).toContain("写在这个任务的 brief 的 ACCEPTANCE 栏");
+    expect(planOf(plan([task("a")])).tasks[0]).not.toHaveProperty("acceptance");
   });
 
   test("a task that edits files needs a verify command", () => {
@@ -73,7 +76,7 @@ describe("parsePlan", () => {
   });
 
   test("a read-only task needs none of them", () => {
-    expect(planOf(plan([task("look", { role: "explorer", files: [], acceptance: [], verify: "" })])).writers.size).toBe(0);
+    expect(planOf(plan([task("look", { role: "explorer", files: [], verify: "" })])).writers.size).toBe(0);
   });
 
   test("a missing goal is refused", () => {
@@ -142,7 +145,7 @@ describe("overlapsIn", () => {
 
   test("tasks joined by a dependency, or read-only tasks, are not", () => {
     expect(overlapsIn(two({ deps: ["a"] }))).toEqual([]);
-    const readers = planOf(plan([task("a", { files: ["app/"] }), task("look", { role: "reviewer", files: ["app/"], acceptance: [], verify: "" })]));
+    const readers = planOf(plan([task("a", { files: ["app/"] }), task("look", { role: "reviewer", files: ["app/"], verify: "" })]));
     expect(overlapsIn(readers)).toEqual([]);
     expect(overlapsIn(two({ files: ["web/other.ts"] }))).toEqual([]);
   });
@@ -163,7 +166,7 @@ describe("units.tsv", () => {
 });
 
 describe("readinessOf", () => {
-  const p = planOf(plan([task("a", { files: ["shared/"] }), task("b", { deps: ["a"], files: ["shared/"] }), task("c", { files: ["shared/x.ts"] }), task("look", { role: "explorer", deps: ["a"], files: [], acceptance: [], verify: "" })]));
+  const p = planOf(plan([task("a", { files: ["shared/"] }), task("b", { deps: ["a"], files: ["shared/"] }), task("c", { files: ["shared/x.ts"] }), task("look", { role: "explorer", deps: ["a"], files: [], verify: "" })]));
 
   test("a task outside the plan is not checked", () => {
     expect(readinessOf(p, [], "ad-hoc", false)).toBeUndefined();

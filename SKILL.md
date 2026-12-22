@@ -17,7 +17,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 ### 1. 定框
 
 - 写出**完成条件**，要能数：「5 个任务全部 verified，且按落地方式交付」。
-- 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验收标准、验证命令。第 2 步把它写成计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。
+- 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验证命令，第 2 步写进计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。每个任务的验收点写在它自己的 brief 里（ACCEPTANCE 栏，见 brief.md），评审按它逐条核对。
 - 一个 agent 在本会话里就能做完的，**不编排**：告诉用户，直接做。
 - 定级别：配置里没有 `defaults.mode` 时，问用户这一个问题「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
 - 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（评审通过就合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。

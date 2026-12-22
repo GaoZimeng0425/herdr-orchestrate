@@ -35,7 +35,6 @@ title = "登录接口"
 role = "implementer"
 deps = []
 files = ["src/auth/", "src/api/login.ts"]
-acceptance = ["未登录点收藏，弹出登录框", "登录后收藏成功"]
 verify = "bun test src/auth"
 
 [[tasks]]
@@ -44,7 +43,6 @@ title = "个人页"
 role = "implementer"
 deps = ["login"]
 files = ["src/profile/"]
-acceptance = ["未登录访问个人页，跳到登录"]
 verify = "bun test src/profile"
 ```
 
@@ -55,9 +53,10 @@ verify = "bun test src/profile"
   - `role`：roles.toml 里的角色。
   - `deps`：必须先到 verified 的任务。不能依赖计划里没有的任务，不能成环。
   - `files`：能改的路径，相对仓库根；目录以 `/` 结尾，支持 `*` 和 `**`。带通配符的只算第一个通配符前面的目录，罩住下面的全部（`src/a*.ts` 和 `src/b*.ts` 算都改 `src/`）。
-  - `acceptance`：这个任务的验收标准，一行一条，写进评审 brief。
   - `verify`：能证明这个任务成了的命令。
-  - 调研、评审这类只读角色（`read_only = true`）不改文件，`files`、`acceptance`、`verify` 可以不写。
+  - 调研、评审这类只读角色（`read_only = true`）不改文件，`files`、`verify` 可以不写。
+
+每个任务的验收点不写在计划里，写在它的 brief 的 ACCEPTANCE 栏（见 brief.md）：起评审时 orch 从那里切出来，逐条核对。
 
 `orch plan` 通过后，把计划里 `units.tsv` 还没有的任务追加进去，并列出没有依赖关系、又改同一批文件的任务对。加这项之前建的账本（`run.json` 里没有 `planned`）不要求有计划，`orch spawn` 照旧不拦。
 

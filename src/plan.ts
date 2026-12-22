@@ -11,8 +11,6 @@ export interface PlanTask {
   readonly deps: readonly string[];
   /** 能改的路径：相对仓库根，目录以 / 结尾，支持 * 和 ** */
   readonly files: readonly string[];
-  /** 评审逐条核对的任务级标准 */
-  readonly acceptance: readonly string[];
   /** 证明这个任务成了的命令 */
   readonly verify: string;
 }
@@ -35,7 +33,8 @@ export interface Plan {
 export type ParsedPlan = { readonly plan: Plan } | { readonly problems: readonly string[] };
 
 const TOP_KEYS = ["goal", "acceptance", "tasks"];
-const TASK_KEYS = ["id", "title", "role", "deps", "files", "acceptance", "verify"];
+// 任务级的验收点不在这里：它们写在任务 brief 的 ACCEPTANCE 栏，起评审时 orch 从那里切出来逐条核对（见 brief.ts）
+const TASK_KEYS = ["id", "title", "role", "deps", "files", "verify"];
 const GOAL_KEYS = ["id", "text", "tasks"];
 // id 会进分支名、worktree 目录名和结果文件名，所以只放行这些字符
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -119,6 +118,7 @@ export function parsePlan(toml: string, roles: Readonly<Record<string, Pick<Role
     const at = `tasks[${i}]${id ? `（${id}）` : ""}`;
     const unknown = Object.keys(t).filter((k) => !TASK_KEYS.includes(k));
     if (unknown.length > 0) problems.push(`${at}：多出了不认识的键 ${unknown.join("、")}（只能有 ${TASK_KEYS.join("、")}）`);
+    if (unknown.includes("acceptance")) problems.push(`${at}：验收点不写在计划里，写在这个任务的 brief 的 ACCEPTANCE 栏（见 references/brief.md）`);
     if (!ID_RE.test(id) || id.includes("..") || id.endsWith(".lock") || id.length > ID_MAX) {
       problems.push(`${at}：id 是 ${JSON.stringify(id)}，只能用字母、数字、. _ -，不以 . 开头，不含 ..，不超过 ${ID_MAX} 个字符`);
     } else if (seen.has(id)) {
@@ -131,15 +131,14 @@ export function parsePlan(toml: string, roles: Readonly<Record<string, Pick<Role
     const role = text(t.role);
     const known = role in roles;
     if (!known) problems.push(`${at}：role "${role}" 不在 roles.toml 里（有：${Object.keys(roles).join(", ")}）`);
-    for (const key of ["deps", "files", "acceptance"] as const) {
+    for (const key of ["deps", "files"] as const) {
       if (badList(t[key])) problems.push(`${at}：${key} 要写成字符串列表`);
     }
-    const task: PlanTask = { id, title: title.replace(/\s+/g, " "), role, deps: list(t.deps), files: list(t.files), acceptance: list(t.acceptance), verify: text(t.verify) };
+    const task: PlanTask = { id, title: title.replace(/\s+/g, " "), role, deps: list(t.deps), files: list(t.files), verify: text(t.verify) };
     tasks.push(task);
-    // 调研这类只读角色不改文件，路径、验收、验证都可以不写；会改文件的必须写全，写不出来说明这件活还没想清楚
+    // 调研这类只读角色不改文件，路径和验证都可以不写；会改文件的必须写全，写不出来说明这件活还没想清楚
     if (known && !roles[role]!.read_only) {
       if (task.files.length === 0) problems.push(`${at}：files 是空的。会改文件的任务要写能改的路径`);
-      if (task.acceptance.length === 0) problems.push(`${at}：acceptance 是空的。写评审能逐条核对的标准，一行一条`);
       if (!task.verify) problems.push(`${at}：没有 verify。写一条能证明这个任务成了的命令`);
     }
     for (const p of task.files) {
