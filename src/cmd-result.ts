@@ -2,16 +2,16 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import type { Args } from "./args";
 import { resolveRole, type Config } from "./config";
 import { Exit, HOME, fullShaAt, isReview, loadConfig, need, readOnlyIn, repoRoot } from "./context";
+import { fixLoopProblem } from "./fix-loop";
 import { fixingConflicts } from "./gate";
 import { unitRow, type Conclusion, type UnitRow } from "./ledger";
-import { detectLoop, type Round } from "./loop";
 import { MARKS, acceptTask, acceptable, changesCode, markTask, recordResult, type Mark, type Recorded } from "./record";
-import { placeFor, runAt } from "./remote";
-import { pickResult, resultName } from "./results";
+import { placeFor, runAt, type Place } from "./remote";
+import { pickResult, resultName, writtenSince } from "./results";
 import { reviewProblems } from "./review";
 import { diffSnapshots, snapshotAt } from "./snapshot";
-import { currentWorkers, loadState, storeDir, type RunState, type Snapshot, type Worker } from "./state";
-import { fixFingerprint, judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
+import { loadState, storeDir, updateState, withWorker, type RunState, type Snapshot, type Worker } from "./state";
+import { judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
 import { showStage } from "./window";
 
 // 收结果：核对、判结论、记账，以及协调者自己的确认和改判。
@@ -27,6 +27,13 @@ export function cmdResult(args: Args): void {
   const found = pickResult(task, roleName, w?.attempt, existsSync(dir) ? readdirSync(dir) : []);
   if (found) {
     const text = readFileSync(`${dir}/${found}`, "utf8");
+    // 又给它发了东西、摆着的还是读过的那份：先看新的是不是写在它自己那台了
+    const hash = Bun.hash(text).toString(36);
+    const stale = w?.owes !== undefined && !w.recorded?.blocked && (hash === w.recorded?.hash || hash === w.ignored) && !writtenSince(`${dir}/${found}`, w.owes);
+    if (stale) {
+      if (w.machine && writtenThere(placeFor(loadConfig(repo), repo, HOME, w.machine), `${dir}/${found}`, w.owes!)) throw new Exit(1, `本机的 ${dir}/${found} 还是上次读过的那份。${strayHint(s, w, task, roleName)}`);
+      process.stdout.write("注意：这还是上次读过的那份，它还没交新的\n");
+    }
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${dir}/${found}`); }
     // 先看格式：task 对得上、outcome 是规定的取值；评审类的角色（守则是 reviewer.md）结果里带 verdict 和 findings，也先看格式。
@@ -37,7 +44,9 @@ export function cmdResult(args: Args): void {
     const review = !problem && isReview(role) ? judgeReview(parsed as Record<string, unknown>) : undefined;
     const bad = problem ?? (typeof review === "string" ? review : undefined);
     if (bad) {
-      throw new Exit(1, [`结果文件格式不对：${dir}/${found}`, bad, `让这个 worker 按守则里的结果文件格式重写，结论不变只改格式：hc send ${w?.address ?? "<它的地址>"} "${task} 指令: 结果文件格式不对，见 ${dir}/${found}"`].join("\n"));
+      // 看过了：让它重写以后，orch wait 等的是改写后的
+      if (s.tracked && w) updateState(repo, runName, (now) => withWorker(now, task, { ...(now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w), told: `result:${hash}` }));
+      throw new Exit(1, [`结果文件格式不对：${dir}/${found}`, bad, `让这个 worker 按守则里的结果文件格式重写，结论不变只改格式：${tell(s, w, task, roleName, `结果文件格式不对，见 ${dir}/${found}`)}`].join("\n"));
     }
     // 再看内容：按评审校验的角色（result = "review"）对照它起跑时附上的验收点逐条核对，不合格的不能拿来判结论，打回重评。
     // 升级前起的评审 worker 没附验收点（账本里没有这一项），它的结果内容不查，和升级前一样
@@ -64,9 +73,13 @@ export function cmdResult(args: Args): void {
     if (review && typeof review !== "string") {
       printReview(review, runName, task, found, w?.acceptance ?? [], s.tracked ?? false, recorded?.conclusion);
       printRecorded(recorded, runName, task);
-      if (recorded?.moved && recorded.state === "fixing") fixingConflicts(repo, runName, cfg, task).forEach((line) => process.stdout.write(`${line}\n`));
-      // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法
-      if (review.judgement === "fix") fixLoopCheck(s, task, roleName, review, dir);
+      // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法，不提示 orch fix
+      const loop = review.judgement === "fix" ? fixLoopProblem(cfg, s, task, roleName, review, dir) : undefined;
+      if (loop) throw new Exit(6, loop);
+      if (recorded?.state === "fixing" && recorded.conclusion === "fix") {
+        const conflicts = fixingConflicts(repo, runName, cfg, task);
+        process.stdout.write([...conflicts, `下一步：${conflicts.length > 0 ? "等到了再" : ""}运行 orch fix ${runName} ${task}，它把上面要修的写成文件发给原来的实现者；要补充、或哪条不用修，写进一个文件用 --note 带上`].join("\n") + "\n");
+      }
     } else {
       printRecorded(recorded, runName, task);
       const row = recorded ? unitRow(readFileSync(`${storeDir(repo, runName)}/units.tsv`, "utf8"), task) : undefined;
@@ -78,10 +91,23 @@ export function cmdResult(args: Args): void {
   const path = `${dir}/${w ? resultName(task, roleName, w.attempt) : `${task}-${roleName}-<轮次>.json`}`;
   const strayAt = w?.machine && runAt(placeFor(loadConfig(repo), repo, HOME, w.machine), ["test", "-f", path]).code === 0;
   const hint = strayAt
-    ? `它写到了 ${w.machine} 本地的同名路径。让它补写：hc send ${w.address} "${task} 指令: 结果文件要用 hc file write --on <协调者机器> 写回协调者机器，见 REPORT"`
+    ? strayHint(s, w, task, roleName)
     : "worker 还没写；hc read 看它的屏幕";
   throw new Exit(1, `结果文件不在本机：${path}\n${hint}`);
 }
+
+/** 让它改一下再交的命令。旧账本不记谁欠结果，照旧直接 hc send。 */
+const tell = (s: RunState, w: Worker | undefined, task: string, role: string, text: string): string =>
+  (s.tracked && w ? `orch tell ${s.run} ${task} ${role} --text "${text}"` : `hc send ${w?.address ?? "<它的地址>"} "${task} 指令: ${text}"`);
+
+/** 那台上有没有欠账之后写的同名文件。比的是「多久以前写的」，两台的时钟不一样也不要紧；GNU 和 macOS 的 stat 写法不同，都试。 */
+function writtenThere(place: Place, path: string, owes: number): boolean {
+  const r = runAt(place, ["sh", "-c", 'm=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1") && echo $(($(date +%s) - m))', "_", path]);
+  return r.code === 0 && r.out !== "" && Number(r.out) * 1000 <= Date.now() - owes;
+}
+
+const strayHint = (s: RunState, w: Worker, task: string, role: string): string =>
+  `它写到了 ${w.machine} 本地的同名路径。让它补写：${tell(s, w, task, role, "结果文件要用 hc file write --on <协调者机器> 写回协调者机器，见 REPORT")}`;
 
 interface ReadResult {
   readonly runName: string;
@@ -102,7 +128,7 @@ function settle(repo: string, cfg: Config, s: RunState, r: ReadResult, override:
   const judged = r.review && r.review.judgement !== "failed" && r.parsed.outcome === "succeeded" ? r.review.judgement : undefined;
   const conclusion = judged === undefined ? undefined : override ?? conclusionFor(repo, cfg, s, r, judged, sha);
   const recorded = recordResult(repo, r.runName, r.w, {
-    task: r.task, role: r.roleName, file: r.found, text: r.text, failed: r.parsed.outcome === "failed",
+    task: r.task, role: r.roleName, file: r.found, text: r.text, failed: r.parsed.outcome === "failed", blocked: r.parsed.outcome === "blocked",
     ...(conclusion ? { verdict: { conclusion, depth: str(r.parsed.verdict), sha } } : {}),
     ...(readOnlyIn(cfg)(r.roleName) ? {} : { branch: str(r.parsed.branch) }),
   });
@@ -164,39 +190,6 @@ function readonlyProblem(task: string, role: string, w: Worker | undefined): { r
   ].join("\n") };
 }
 
-/** 之前某一轮要修的条目的指纹。那一轮没有结果文件、格式不对、或者结论不是要修，就是空：空的不参与比较。 */
-function earlierFingerprint(task: string, role: string, attempt: number, dir: string): string {
-  const path = `${dir}/${resultName(task, role, attempt)}`;
-  if (!existsSync(path)) return "";
-  try {
-    const earlier = judgeReview(JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>);
-    return typeof earlier === "string" || earlier.judgement !== "fix" ? "" : fixFingerprint(earlier);
-  } catch {
-    return "";
-  }
-}
-
-/** 要修的结论出来后看两件事：是不是在打转，是不是到了轮数上限。是就退出 6，协调者按 failure.md 的「修复循环」换做法。 */
-function fixLoopCheck(s: RunState, task: string, roleName: string, review: Review, dir: string): void {
-  const rounds = currentWorkers(s.tasks[task]).filter((w) => w.role === roleName).sort((a, b) => a.attempt - b.attempt);
-  const round = (rounds.at(-1)?.attempt ?? rounds.length) - (s.tasks[task]?.reopened?.[roleName] ?? 0);
-  const loop = detectLoop(
-    // 同一个提交重评，上次又没得出「要修」（被环境挡住、结果不合格），不是打转：中间没有叫人修过
-    rounds.slice(0, -1).map((w): Round => {
-      const fingerprint = earlierFingerprint(task, roleName, w.attempt, dir);
-      const askedFix = s.tracked ? w.recorded?.conclusion === "fix" : fingerprint !== "";
-      return w.sha !== undefined && w.sha === rounds.at(-1)?.sha && !askedFix ? { tree: "", fingerprint: "" } : { tree: w.tree ?? "", fingerprint };
-    }),
-    { tree: rounds.at(-1)?.tree ?? "", fingerprint: fixFingerprint(review) },
-  );
-  if (round >= loadConfig(repoRoot()).defaults.max_review_rounds) {
-    throw new Exit(6, `任务 ${task} 评审到上限了：这是第 ${round} 轮，max_review_rounds 就是这么多。不再派修复。剩下的要修的条目逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户`);
-  }
-  const escalate = "不要再照常派一轮修复。写一份新 brief，带上原 worker 试过什么、评审仍然要求的条目，起一个新 worker，模型升一档（orch spawn --model）；见 references/failure.md 的「修复循环」";
-  if (loop?.kind === "oscillation") throw new Exit(6, `任务 ${task} 在打转：第 ${round} 轮的代码和第 ${loop.round} 轮完全一样，修了又绕回原样。${escalate}`);
-  if (loop?.kind === "stagnation") throw new Exit(6, `任务 ${task} 在打转：第 ${round} 轮要修的条目和第 ${loop.round} 轮一模一样，连续两轮没动。${escalate}`);
-}
-
 /** 「第 2 条 真机上能打开」；旧账本没记验收点就只有编号。 */
 function unverifiedLabel(n: number | undefined, acceptance: readonly string[]): string {
   if (n === undefined) return "（没写编号）";
@@ -210,9 +203,9 @@ function printReview(review: Review, runName: string, task: string, file: string
   const head: Record<Judgement, string> = { pass: "通过", fix: "要修", unverified: "有验收点没验", confirm: "待确认", blocked: "结论不算数", failed: "没评成" };
   process.stdout.write([
     `--- orch 核对 ${file} ---`,
-    `结论：${conclusion !== undefined && ["stale", "unchecked", "tainted"].includes(conclusion) ? `评审说${head[review.judgement]}，但先不算数` : head[review.judgement]}。${review.why}。${!tracked && ["pass", "confirm"].includes(review.judgement) ? `${review.judgement === "confirm" ? "没改行为的，" : ""}ledger.tsv 记结论，orch stage ${runName} ${task} done。` : ""}`,
+    `结论：${conclusion !== undefined && ["stale", "unchecked", "tainted"].includes(conclusion) ? `评审说${head[review.judgement]}，但先不算数` : head[review.judgement]}。${review.why}。${!tracked && ["pass", "confirm"].includes(review.judgement) ? `${review.judgement === "confirm" ? "没改行为的，" : ""}ledger.tsv 记结论，orch stage ${runName} ${task} done。` : ""}${!tracked && review.judgement === "fix" ? "把要修的（验证没过的，写 evidence 里的命令和输出）写成 fix 文件，用 hc send 发给原来的实现者，不夹 minor。" : ""}`,
     ...(count("blocker") + count("major") + count("minor") > 0 ? [`条数：blocker ${count("blocker")}、major ${count("major")}、minor ${count("minor")}`] : []),
-    ...(review.fix.length > 0 ? ["fix 文件里写这些（证据见结果文件的 findings）：", ...review.fix.map((f) => `  [${f.severity}] ${f.at ? `${f.at} ` : ""}${f.summary}`)] : []),
+    ...(review.fix.length > 0 ? ["要修的（证据见结果文件的 findings）：", ...review.fix.map((f) => `  [${f.severity}] ${f.at ? `${f.at} ` : ""}${f.summary}`)] : []),
     ...(review.unverified ? ["没验的验收点：", ...review.unverified.map((u) => `  ${unverifiedLabel(u.n, acceptance)}：${u.reason}`)] : []),
     ...(review.minor.length > 0 ? ["followups.md 抄这些（任务、文件:行、一句话、来自哪份结果文件）：", ...review.minor.map((f) => `  ${task}\t${f.at || "-"}\t${f.summary}\t${file}`)] : []),
   ].join("\n") + "\n");

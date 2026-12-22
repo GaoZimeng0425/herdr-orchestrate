@@ -9,7 +9,7 @@
 | `standing.md` | 协调者 | 常驻指令（见 brief.md） |
 | `plan.toml` | 协调者 | 计划：任务、依赖、能改的路径；`orch plan` 校验（见下面） |
 | `units.tsv` | `orch` 命令 | 一个任务一行，原地更新；你只读 |
-| `briefs/` | 协调者 | `<task>-<attempt>.md` 起 worker 的 brief；`<task>-review-<n>.md` 评审 brief；`<task>-fix<n>.md`、`-answer<n>.md`、`-note<n>.md` 发给在跑的 worker 的追加内容（见 protocol.md） |
+| `briefs/` | 协调者 | `<task>-<attempt>.md` 起 worker 的 brief；`<task>-review-<n>.md` 评审 brief；`<task>-fix<n>.md`、`<task>-note<n>.md` 是发给在跑的 worker 的追加内容，由 `orch fix`、`orch tell` 写（见 protocol.md） |
 | `results/<task>-<role>-<n>.json`，及同目录的 `.md` | 该任务这个角色的 worker | 结果文件，n 是这个角色第几次起 worker，每轮评审各留一份；`orch result` 读最新一轮，每次读到新内容另存一份到 `results/history/<task>-<role>-<n>.<k>.json`，修复覆盖了原文件也找得回上一版。brief 里可以引用已经有的结果文件，不要自己指定 worker 往哪写，`orch spawn` 会拒绝。调研报告、要长说明的问题另写 `.md`（`<task>-<role>-q<n>.md`） |
 | `followups.md` | 协调者 | 评审裁定为 minor、留到收尾一次修的条目：任务、文件:行、一句话、来自哪份结果文件 |
 | `ledger.tsv` | `orch` 命令 | 评审结论和协调者的确认，只追加；你只读 |

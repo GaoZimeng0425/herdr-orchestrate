@@ -13,6 +13,7 @@ import { launchArgv, readiness, type TerminalInfo } from "./ready";
 import { recordSpawn } from "./record";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { foreignResultPaths, resultName } from "./results";
+import { sendText } from "./send";
 import { snapshotAt } from "./snapshot";
 import { currentWorkers, loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
 import { json, run } from "./sys";
@@ -47,7 +48,7 @@ function waitReady(s: RunState, task: string, w: Worker, briefPath: string): voi
     if (r === "ready") return;
     const screen = () => run(["hc", "read", "--lines", "0", w.address]).out;
     if (r === "blocked") {
-      throw new Exit(2, `${w.address} 卡在对话框上，任务还没发。\n看清是什么对话框、处理后运行：orch deliver ${s.run} ${task} ${w.role} --brief ${briefPath}\n--- 屏幕 ---\n${screen()}`);
+      throw new Exit(2, `${w.address} 卡在对话框上，任务还没发。\n看清是什么对话框、处理后运行：orch deliver ${s.run} ${task} ${w.role}${s.tracked ? "" : ` --brief ${briefPath}`}\n--- 屏幕 ---\n${screen()}`);
     }
     if (r === "error") throw new Exit(3, `${w.address} 启动出错，任务还没发。\n--- 屏幕 ---\n${screen()}`);
     if (r === "exited") throw new Exit(3, `${w.address} 已退出（exit ${info.exit_code ?? "?"}），任务没发。检查该角色的 command 配置。\n--- 最后输出 ---\n${run(["hc", "read", "--lines", "20", w.address]).out}`);
@@ -69,11 +70,15 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
     coordinator: replyAddress(s.coordinator, via),
     standing: readFileSync(`${storeDir(s.repo, s.run)}/standing.md`, "utf8"),
   });
-  const sent = json<{ started?: boolean }>(["hc", "send", "--json", w.address, message]);
-  if (!sent.started) throw new Exit(3, `hc send 没有确认送达：${JSON.stringify(sent)}；先 hc read ${w.address}，不要盲目重发`);
+  const sent = sendText(w.address, message);
+  if (sent.state === "refused") throw new Exit(3, `任务没有发出去：${sent.detail}`);
+  if (sent.state === "unsure") {
+    if (s.tracked) updateState(s.repo, s.run, (now) => withWorker(now, task, { ...(now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w), unsure: true }));
+    throw new Exit(3, `hc send 没有确认送达：${sent.detail}；先 hc read ${w.address}，不要盲目重发`);
+  }
   updateState(s.repo, s.run, (now) => {
-    const latest = now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w;
-    return withWorker(now, task, { ...latest, delivered: true });
+    const { unsure: _, ...latest } = now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w;
+    return withWorker(now, task, { ...latest, delivered: true, ...(now.tracked ? { owes: Date.now() } : {}) });
   });
 }
 
@@ -111,14 +116,15 @@ function prepare(args: Args, phase: "spawn" | "deliver") {
   // 补发跟着要补的那个 worker；新起的默认跟着实现者的机器：分支在那台，评审和修复都要用它。
   // 旧账本的 terminal 是手工填的，不靠它，照旧跟着上一个 worker
   const owner = state.tracked ? unitRow(unitsText(repo, runName), task)?.terminal : undefined;
-  const follow = phase === "deliver" ? prevTask?.workers.findLast((w) => w.role === roleName) : prevTask?.workers.find((w) => w.address === owner);
+  const resend = phase === "deliver" ? prevTask?.workers.findLast((w) => w.role === roleName) : undefined;
+  const follow = phase === "deliver" ? resend : prevTask?.workers.find((w) => w.address === owner);
   const machine = opt.on?.[0] ?? (follow ?? prevTask?.workers.at(-1))?.machine;
   const place = placeFor(cfg, repo, HOME, machine);
-  const skills = skillsAt(place, [...role.skills, ...(opt.skill ?? [])]);
+  const skills = skillsAt(place, [...role.skills, ...(opt.skill ?? resend?.skills ?? [])]);
   if (skills.missing.length > 0) throw new Exit(1, `skill 找不到：${skills.missing.join(", ")}（查找顺序：${place.repo}/.claude/skills → ${place.home}/.claude/skills${machine ? `，在 ${machine} 上` : ""}）`);
   const rulesPath = `${SKILL_DIR}/roles/${role.rules}.md`;
   if (!existsSync(rulesPath)) throw new Exit(1, `守则文件不存在：${rulesPath}`);
-  const briefPath = resolve(need(opt.brief?.[0], "--brief <文件>"));
+  const briefPath = resolve(need(opt.brief?.[0] ?? resend?.brief, "--brief <文件>"));
   if (!existsSync(briefPath)) throw new Exit(1, `brief 文件不存在：${briefPath}`);
   // 已经有的结果文件可以引用（评审要看实现者交了什么）；还不存在的，就是在叫 worker 往那里写
   const foreign = foreignResultPaths(readFileSync(briefPath, "utf8")).filter((p) => !existsSync(`${storeDir(repo, runName)}/${p}`));
@@ -167,7 +173,7 @@ export function cmdSpawn(args: Args): void {
     "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
   const adopt = adoptIds(launched.address);
   const tab = liveTab ?? adopt.tab;
-  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(p.review ?? {}) };
+  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(p.review ?? {}), brief: p.briefPath, ...(p.opt.skill ? { skills: p.opt.skill } : {}) };
   try {
     recordSpawn(p.repo, p.runName, worker, {
       task: p.task, title, role: p.roleName, review: isReview(p.role), readOnly: p.role.read_only, brief: p.briefPath, retry, fresh,
@@ -190,7 +196,7 @@ export function cmdDeliver(args: Args): void {
   const s = p.state;
   const w = [...(s.tasks[p.task]?.workers ?? [])].reverse().find((x) => x.role === p.roleName);
   if (!w) throw new Exit(1, `任务 ${p.task} 没有 ${p.roleName} worker`);
-  if (w.delivered) throw new Exit(1, `${w.address} 的任务已经送达过，不重发；要追加内容用 hc send`);
+  if (w.delivered) throw new Exit(1, `${w.address} 的任务已经送达过，不重发；要追加内容用 ${s.tracked ? "orch tell" : "hc send"}`);
   if (w.machine !== p.place.machine) throw new Exit(1, `${w.address} 在 ${w.machine ?? "本机"}，与 --on 不一致`);
   deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place.via);
   process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");

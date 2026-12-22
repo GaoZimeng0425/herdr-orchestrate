@@ -3,7 +3,7 @@ import { Exit, isReview, loadPlan, unitsText } from "./context";
 import { DECIDING, unitRow, type UnitRow } from "./ledger";
 import { withLock } from "./lock";
 import { BUSY_STATES, parseUnits, readinessOf, type Plan, type Unit } from "./plan";
-import { currentWorkers, loadState, saveState, storeDir, type RunState, type Start, type Worker } from "./state";
+import { currentWorkers, latestOf, loadState, saveState, storeDir, type RunState, type Start } from "./state";
 
 // 起 worker 的闸门：有没有计划、依赖和文件、并发上限、失败熔断。
 // 检查和占位在同一把锁里：协调者会一口气并行起好几个，分开做的话，每个都以为还有名额。
@@ -35,9 +35,6 @@ function ownerMachine(s: RunState, id: string, row: UnitRow | undefined): string
   const workers = s.tasks[id]?.workers ?? [];
   return (workers.find((w) => w.address === row?.terminal) ?? workers.at(-1))?.machine;
 }
-
-/** 每个角色最近起的那个。 */
-const latestOf = (workers: readonly Worker[]): readonly Worker[] => workers.filter((w) => !workers.some((x) => x.role === w.role && x.attempt > w.attempt));
 
 /** 评审已经结束，只差协调者或用户确认。 */
 export function deciding(s: RunState, id: string, state: string): boolean {
@@ -166,12 +163,12 @@ export function admit(repo: string, run: string, cfg: Config, a: Ask): { readonl
 }
 
 /** 任务变成要修以后，现在动手会撞上什么。已经验过又退回来的，名额和文件可能都给了别人；状态得照实记，所以只提醒。 */
-export function fixingConflicts(repo: string, run: string, cfg: Config, task: string): readonly string[] {
+export function fixingConflicts(repo: string, run: string, cfg: Config, task: string, allowOverlap = false): readonly string[] {
   const s = loadState(repo, run);
   const units = unitsText(repo, run);
   const plan = s.planned ? loadPlan(repo, run) : undefined;
   const table = withStarting(parseUnits(units), startingIn(s));
-  const files = plan ? planned(plan, s, table, task, false) : undefined;
+  const files = plan ? planned(plan, s, table, task, allowOverlap) : undefined;
   const all = occupied(cfg, s, units);
   const over = [...new Set(all.filter((o) => o.task === task).map((o) => o.machine))].flatMap((machine) => {
     const before = ahead(all, task, machine);

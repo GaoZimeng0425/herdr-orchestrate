@@ -21,7 +21,7 @@ describe("judgeReview", () => {
     });
     expect(only(judgeReview(review({ findings: [finding("minor", "命名看不懂"), finding("major", "没处理未登录")] })))).toEqual({
       judgement: "fix",
-      why: expect.stringContaining("fix 文件"),
+      why: "有 blocker 或 major",
       fix: [{ severity: "major", at: "app/login.ts:12", summary: "没处理未登录" }],
       minor: [{ severity: "minor", at: "app/login.ts:12", summary: "命名看不懂" }],
     });

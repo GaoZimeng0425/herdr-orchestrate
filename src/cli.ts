@@ -1,7 +1,9 @@
 import { parseArgs, UsageError, type Args, type ArgSpec } from "./args";
+import { cmdFix, cmdTell } from "./cmd-fix";
 import { cmdAccept, cmdMark, cmdResult } from "./cmd-result";
 import { cmdClean, cmdConfig, cmdInit, cmdMode, cmdPlan, cmdReady, cmdStage } from "./cmd-run";
 import { cmdDeliver, cmdSpawn } from "./cmd-spawn";
+import { cmdWait } from "./cmd-wait";
 import { Exit } from "./context";
 import { workerRefusal } from "./ready";
 
@@ -20,7 +22,9 @@ const USAGE = `orch：编排模式的固定步骤
                                                 那台在途的任务到了 max_parallel 就不起新的（已经在途的任务起评审、换人修不受影响）；
                                                 失败到了 max_attempts、或任务已经记成 failed / abandoned 就不起；评审轮数到了 max_review_rounds 就拒绝再起；
                                                 起来以后把任务记成 running（评审是 review）；--retry 表示上次失败了重派，attempts 加一（上一个自己报了失败的，不带也算）
-  orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
+  orch deliver <run> <task> <role> [--brief <文件>]  对话框处理完后补发任务；brief 和 skill 默认用起它时的
+  orch wait <run> [--timeout <秒>]              等到有事要处理才返回：谁交了结果、停了没交、卡住、出错、退出，各带下一步的命令；
+                                                有发给你的消息、到点（默认 580 秒）、没有在干活的也返回
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
   orch result <run> <task> <role>               读这个角色最新一轮的结果文件并核对格式；远程 worker 写错机器时指出来；
                                                 评审结果先逐条核对验收点、提交号和证据，不合格退出 1；
@@ -28,6 +32,12 @@ const USAGE = `orch：编排模式的固定步骤
                                                 把结论记进 ledger.tsv，通过的记成 verified，要修的记成 fixing；新内容另存进 results/history/；
                                                 只读角色（read_only）改了目录时退出码 4，结论作废；
                                                 评审要修、而且在打转或到了轮数上限时退出码 6，照提示换做法
+  orch fix <run> <task> [--note <文件>] [--allow-overlap] [--again]
+                                                把评审要修的条目写成 briefs/<task>-fix<n>.md，发给原来的实现者；--note 是你要补充的；
+                                                名额或文件给了别人就不发；在打转、到了轮数上限、它已经修过 2 轮的退出码 6：清单照写，换人接手；
+                                                发过的不重发，确认它没收到才带 --again
+  orch tell <run> <task> <role> (--text <一行> | --note <文件>)
+                                                给在跑的 worker 发答复或指令，orch wait 会接着等它的结果；要修的走 orch fix
   orch accept <run> <task> --reason <依据>      orch 不敢自己判通过的（补验完的、只做了类型检查的、评审标错了的、调研），由你确认成 verified
   orch mark <run> <task> <landed|failed|abandoned|fixing|ready>
                                                 已合并 / 熔断 / 放弃 / 改判成要修 / 用户要重开熔断或放弃了的（attempts 清零），记进 units.tsv
@@ -46,6 +56,9 @@ const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly sp
   deliver: { run: cmdDeliver, spec: { pos: 3, opts: ["brief", "skill", "on"] } },
   stage: { run: cmdStage, spec: { pos: 3 } },
   result: { run: cmdResult, spec: { pos: 3 } },
+  fix: { run: cmdFix, spec: { pos: 2, opts: ["note"], bools: ["allow-overlap", "again"] } },
+  tell: { run: cmdTell, spec: { pos: 3, opts: ["text", "note"] } },
+  wait: { run: cmdWait, spec: { pos: 1, opts: ["timeout"] } },
   accept: { run: cmdAccept, spec: { pos: 2, opts: ["reason"] } },
   mark: { run: cmdMark, spec: { pos: 3 } },
   clean: { run: cmdClean, spec: { pos: 1, bools: ["dry-run"] } },

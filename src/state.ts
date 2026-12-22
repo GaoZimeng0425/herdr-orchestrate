@@ -27,7 +27,20 @@ export interface Worker {
   /** 起它时附上的验收点（任务 brief 的 ACCEPTANCE）。升级前起的 worker 没有这一项，它的结果内容就不查 */
   readonly acceptance?: readonly string[];
   /** orch result 上次记过账的那份结果：内容的指纹，和当时的结论。同一份再读不重复记 */
-  readonly recorded?: { readonly hash: string; readonly conclusion?: string; /** 它自己报了失败 */ readonly failed?: boolean };
+  readonly recorded?: { readonly hash: string; readonly conclusion?: string; /** 它自己报了失败 */ readonly failed?: boolean; /** 它停下来问了，在等答复 */ readonly blocked?: boolean; /** 要修的被协调者驳回了（orch accept），以后发修复不再带上 */ readonly waived?: boolean };
+  /** 欠着一份结果：从什么时候起（起了它，或者给它发了修复）。交上来、读过了就没有。orch wait 靠它认出「停了却没交」 */
+  readonly owes?: number;
+  /** orch wait 上次为它的什么情况叫醒过协调者；同一件事不叫第二次 */
+  readonly told?: string;
+  /** 发指令时已经摆在那儿的结果（指纹）：看过了，等的是改写以后的 */
+  readonly ignored?: string;
+  /** 任务发过一次，但 hc 没确认送达：可能收到了 */
+  readonly unsure?: boolean;
+  /** 给它发过的修复：哪份文件，里面是哪几份评审（地址:结果的指纹）的条目 */
+  readonly fixes?: readonly { readonly file: string; readonly of: readonly string[] }[];
+  /** 起它时用的 brief 和额外的 skill，orch deliver 补发时用 */
+  readonly brief?: string;
+  readonly skills?: readonly string[];
 }
 
 /** 一个正在跑的 orch spawn 占的位置。进程不在了就作废，见 gate.ts。 */
@@ -50,6 +63,9 @@ export interface TaskState {
   /** 用户重开过的任务：重开时每个角色起到了第几个。评审轮数、失败都从这之后算 */
   readonly reopened?: Readonly<Record<string, number>>;
 }
+
+/** 每个角色最近起的那个。 */
+export const latestOf = (workers: readonly Worker[]): readonly Worker[] => workers.filter((w) => !workers.some((x) => x.role === w.role && x.attempt > w.attempt));
 
 /** 重开之后起的 worker；没重开过就是全部。 */
 export function currentWorkers(t: TaskState | undefined): readonly Worker[] {
@@ -95,12 +111,19 @@ export function updateState(repo: string, run: string, change: (s: RunState) => 
   });
 }
 
+/** 刚给它发了要做的：从现在起又欠一份结果，之前问的、叫醒过的都翻篇。 */
+export function owing(w: Worker): Worker {
+  const { told: _, recorded, ...rest } = w;
+  const { blocked: __, ...kept } = recorded ?? { hash: "" };
+  return { ...rest, ...(recorded ? { recorded: kept } : {}), owes: Date.now() };
+}
+
 export function withTask(s: RunState, id: string, task: TaskState): RunState {
   return { ...s, tasks: { ...s.tasks, [id]: task } };
 }
 
 export function withWorker(s: RunState, id: string, w: Worker): RunState {
   const t = s.tasks[id];
-  const others = t.workers.filter((x) => x.address !== w.address);
-  return withTask(s, id, { ...t, workers: [...others, w] });
+  const known = t.workers.some((x) => x.address === w.address);
+  return withTask(s, id, { ...t, workers: known ? t.workers.map((x) => (x.address === w.address ? w : x)) : [...t.workers, w] });
 }

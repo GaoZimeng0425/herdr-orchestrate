@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, relative } from "node:path";
 import { lastVerdict, ledgerLine, patchUnit, stateAfterReview, unitRow, type Conclusion, type LedgerRow, type UnitRow } from "./ledger";
 import { replaceFile, withLock } from "./lock";
+import { writtenSince } from "./results";
 import { currentWorkers, loadState, saveState, storeDir, withTask, withWorker, type RunState, type Worker } from "./state";
 
 // 记账：把 orch 自己知道的事写进 units.tsv 和 ledger.tsv。只管 tracked 的编排；旧账本由协调者手工记，这里不碰。
@@ -35,13 +36,22 @@ export function recordSpawn(repo: string, run: string, worker: Worker, f: Spawne
   withLock(dir, () => {
     const s = loadState(repo, run);
     const withTab = { ...s, tasks: { ...s.tasks, [f.task]: { ...s.tasks[f.task], title: f.title, tab, workers: s.tasks[f.task]?.workers ?? [], ...(f.fresh ? { since: s.starting?.find((x) => x.pid === process.pid)?.at ?? Date.now() } : {}) } } };
-    const next = withWorker(withTab, f.task, worker);
     // 先算好再写：表读不出来时，run.json 也不留下半截
-    const units = s.tracked ? unitsAfterSpawn(readUnits(dir), dir, worker, f) : undefined;
+    const before = s.tracked ? readUnits(dir) : undefined;
+    const units = before === undefined ? undefined : unitsAfterSpawn(before, dir, worker, f);
+    const next = withWorker(units === before ? withTab : withoutDebt(withTab, f, unitRow(before ?? "", f.task)?.terminal), f.task, s.tracked ? { ...worker, owes: Date.now() } : worker);
     // 记成在跑了，闸门那里占的位置就还回去
     saveState(s.starting ? { ...next, starting: s.starting.filter((x) => x.pid !== process.pid) } : next);
     if (units !== undefined) replaceFile(`${dir}/units.tsv`, units);
   });
+}
+
+/** 换人接手了：原来那个实现者欠的结果不用等了。 */
+function withoutDebt(s: RunState, f: Spawned, owner: string | undefined): RunState {
+  const old = f.review ? undefined : s.tasks[f.task]?.workers.find((w) => w.address === owner);
+  if (!old) return s;
+  const { owes: _, ...rest } = old;
+  return withWorker(s, f.task, rest);
 }
 
 function unitsAfterSpawn(units: string, dir: string, worker: Worker, f: Spawned): string {
@@ -79,6 +89,8 @@ export interface Read {
   readonly text: string;
   /** worker 自己报了失败 */
   readonly failed: boolean;
+  /** worker 停下来问了 */
+  readonly blocked: boolean;
   /** 评审的结论；不是评审、或者评审者没评成，就没有 */
   readonly verdict?: { readonly conclusion: Conclusion; readonly depth: string; readonly sha: string };
   /** 实现者报的分支：不是 orch 建的 worktree，只能听它说。只读角色报的不算 */
@@ -106,6 +118,12 @@ export function recordResult(repo: string, run: string, worker: Worker, r: Read)
     const state = row?.state ?? "";
     const hash = Bun.hash(r.text).toString(36);
     const conclusion = r.verdict?.conclusion;
+    const paid = !r.blocked && writtenSince(`${dir}/results/${r.file}`, w.owes);
+    // 内容和上次一样，但是后来重新交的：不重复记结论，欠的算还上
+    if (w.recorded?.hash === hash && paid && w.owes !== undefined) {
+      const { owes: _, told: __, ignored: ___, ...clear } = w;
+      saveState(withWorker(s, r.task, clear));
+    }
     if (r.verdict && w.recorded?.hash === hash && w.recorded.conclusion === "tainted") return { state, moved: false, conclusion: "tainted" };
     // 同一份结果，只有还在等结论的任务才值得再记（比如目录弄干净了、分支查得到了）；别的状态下再读一遍不留痕迹
     if (w.recorded?.hash === hash && (w.recorded.conclusion === conclusion || state !== "review")) return { state, moved: false };
@@ -118,7 +136,9 @@ export function recordResult(repo: string, run: string, worker: Worker, r: Read)
     // 验过的又要修，名额和文件从现在起重新排
     const t = s.tasks[r.task];
     const back = next === "fixing" && state === "verified";
-    saveState(withWorker(back && t ? withTask(s, r.task, { ...t, since: Date.now() }) : s, r.task, { ...w, recorded: { hash, ...(conclusion ? { conclusion } : {}), ...(r.failed ? { failed: true } : {}) } }));
+    // 交了就不欠了；停下来问的还欠着，答复以后它要接着做；上次发给它东西之前就交了的，也不算还上
+    const { owes, told: _, ignored: __, unsure: ___, ...settled } = w;
+        saveState(withWorker(back && t ? withTask(s, r.task, { ...t, since: Date.now() }) : s, r.task, { ...settled, delivered: true, ...(paid || owes === undefined ? {} : { owes }), recorded: { hash, ...(conclusion ? { conclusion } : {}), ...(r.failed ? { failed: true } : {}), ...(r.blocked ? { blocked: true } : {}) } }));
     return { ...(saved ? { archive: saved } : {}), state: next, moved: next !== state };
   });
 }
@@ -145,6 +165,12 @@ export function acceptable(repo: string, run: string, task: string, readOnly: (r
   return { row, last };
 }
 
+/** 任务由协调者定了结局：谁还欠着结果，都不等了。 */
+function settleAll(s: RunState, task: string): RunState {
+  const t = s.tasks[task];
+  return t ? withTask(s, task, { ...t, workers: t.workers.map(({ owes: _, ...w }) => w) }) : s;
+}
+
 /** 协调者确认一个 orch 不敢自己判通过的任务，确认的就是 seen 里最近评的那个提交。 */
 export function acceptTask(repo: string, run: string, task: string, reason: string, readOnly: (role: string) => boolean, seen: ReturnType<typeof acceptable>): void {
   const dir = storeDir(repo, run);
@@ -153,6 +179,9 @@ export function acceptTask(repo: string, run: string, task: string, reason: stri
     if (JSON.stringify(now) !== JSON.stringify(seen)) throw new Error(`任务 ${task} 的账本刚被别的命令改过，看一眼 ledger.tsv 再决定`);
     const { row, last } = now;
     appendVerdict(dir, { task, branch: row.branch ?? "", head_sha: last?.head_sha ?? "", verdict: last?.verdict ?? "", conclusion: "accepted", by: "coordinator", evidence: reason });
+    // 驳回了的条目，以后再要修也不带上
+    const s = settleAll(loadState(repo, run), task);
+    saveState(currentWorkers(s.tasks[task]).filter((w) => w.recorded?.conclusion === "fix").reduce((acc, w) => withWorker(acc, task, { ...w, recorded: { ...w.recorded!, waived: true } }), s));
     replaceFile(`${dir}/units.tsv`, patchUnit(readUnits(dir), task, { state: "verified" }));
   });
 }
@@ -172,6 +201,7 @@ export function markTask(repo: string, run: string, task: string, mark: Mark): v
     const s = loadState(repo, run);
     const t = s.tasks[task];
     if (mark === "fixing" && t && row.state === "verified") saveState(withTask(s, task, { ...t, since: Date.now() }));
+    if (["landed", "failed", "abandoned"].includes(mark)) saveState(settleAll(s, task));
     if (mark === "ready" && t) saveState(withTask(s, task, { ...t, reopened: Object.fromEntries(t.workers.map((w) => [w.role, Math.max(...t.workers.filter((x) => x.role === w.role).map((x) => x.attempt))])) }));
     replaceFile(`${dir}/units.tsv`, patchUnit(units, task, { state: mark, ...(mark === "ready" ? { attempts: "0" } : {}) }));
   });

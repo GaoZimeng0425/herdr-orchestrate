@@ -1,0 +1,146 @@
+import { existsSync, readFileSync } from "node:fs";
+import type { Args } from "./args";
+import { Exit, need, repoRoot, unitsText } from "./context";
+import { unitRow } from "./ledger";
+import { readiness, type TerminalInfo } from "./ready";
+import { resultName, writtenSince } from "./results";
+import { currentWorkers, latestOf, loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
+import { run } from "./sys";
+
+// 等 worker：有事要处理才返回，说清是谁、什么情况、下一步做什么。不用管的动静（评审期间实现者闲着、一轮结束但结果早读过）自己接着等。
+
+/** Bash 工具一次最多跑 600 秒，留出查状态的时间。 */
+const DEFAULT_SECONDS = 580;
+/** hc 漏报一次也不至于一直等下去：最多隔这么久自己看一遍。 */
+const LAP_SECONDS = 60;
+/** 刚起、刚发的，hc 的状态可能还没跟上；还没送达的，可能另一个 orch spawn 正在等它就绪。 */
+const SETTLE_MS = { sent: 15_000, unsent: 120_000 };
+const CLOSED = ["verified", "landed", "failed", "abandoned"];
+
+/** news 要处理；asking 停下来问了、在等答复；busy 在干活 */
+interface Seen {
+  readonly kind: "news" | "asking" | "busy";
+  readonly task: string;
+  readonly worker: Worker;
+  readonly line: string;
+  /** 同一件事的记号：为它叫醒过一次，就不再为它返回 */
+  readonly key: string;
+}
+
+type Info = TerminalInfo & { readonly turn?: number; readonly status_ms?: number | null; readonly exit_code?: number | null };
+
+/** 新交的、还没用 orch result 读过的结果。正在写的（读出来不是完整的 JSON）等它写完。 */
+function unread(dir: string, task: string, w: Worker, writing: boolean): string | undefined {
+  const path = `${dir}/results/${resultName(task, w.role, w.attempt)}`;
+  if (!existsSync(path)) return undefined;
+  const text = readFileSync(path, "utf8");
+  const hash = Bun.hash(text).toString(36);
+  // 读过的不算；除非又欠了一份、它后来重新交的（内容可以一样）。停下来问的那份读过就是读过了
+  const again = w.owes !== undefined && !w.recorded?.blocked && writtenSince(path, w.owes);
+  if ((hash === w.recorded?.hash || hash === w.ignored) && !again) return undefined;
+  if (writing) {
+    try { JSON.parse(text); } catch { return undefined; }
+  }
+  return hash;
+}
+
+function look(run_: string, dir: string, task: string, w: Worker): readonly Seen[] {
+  const got = run(["hc", "get", "--json", w.address]);
+  const info: Info | undefined = got.code === 0 ? (JSON.parse(got.out) as Info) : undefined;
+  const state = info ? readiness(info) : got.code === 3 ? "exited" : "unknown";
+  const who = `${task} 的 ${w.role}（${w.address}）`;
+  const seen = (kind: Seen["kind"], line: string, key = ""): Seen => ({ kind, task, worker: w, line, key });
+  // 同一轮里弹第二个对话框也是新情况：连状态是什么时候变的一起记
+  const at = `${info?.turn ?? "-"}:${info?.status_ms ?? "-"}`;
+
+  const fresh = unread(dir, task, w, state === "booting");
+  const age = Date.now() - (w.owes ?? 0);
+  const settling = w.owes !== undefined && age < (w.delivered ? SETTLE_MS.sent : SETTLE_MS.unsent);
+  const busy = seen("busy", `${who}${w.owes ? ` ${Math.round(age / 60_000)} 分钟` : ""}`);
+  // 交了的先读，别的读完再说；它可能还没收工，那就还算在干活
+  if (fresh) return [seen("news", `${who} 交了结果：orch result ${run_} ${task} ${w.role}`, `result:${fresh}`), ...(state === "booting" ? [busy] : [])];
+  if (state === "booting" || (settling && state !== "exited")) return [busy];
+  // 不欠结果的，闲着、退出了都不用管；要用它的时候（orch fix）再查
+  if (w.owes === undefined) return [];
+
+  if (state === "unknown") return [seen("news", `${who} 查不到状态，不要当它退出了，见 failure.md：${(got.err || got.out).slice(0, 200)}`, "unknown")];
+  if (state === "exited") return [seen("news", `${who} 退出了，没交结果${info?.exit_code == null ? "" : `（exit ${info.exit_code}）`}：按 failure.md 的重试表处理`, "exited")];
+  if (state === "error") return [seen("news", `${who} 出错了：hc read ${w.address} 看原因，按 failure.md 处理`, `error:${at}`)];
+  if (!w.delivered) {
+    const fix = `运行 orch deliver ${run_} ${task} ${w.role}`;
+    return [seen("news", w.unsure
+      ? `${who} 的任务发过，但没确认送达：hc read ${w.address} 看它收到没有，确认没收到才${fix}`
+      : `${who} 起来了，任务还没发${state === "blocked" ? "，卡在对话框上" : ""}：hc read ${w.address}，处理后${fix}`, `undelivered:${state}:${at}`)];
+  }
+  if (state === "blocked") return [seen("news", `${who} 停在对话框或提问上：hc read ${w.address}`, `blocked:${at}`)];
+  if (w.recorded?.blocked) return [seen("asking", who)];
+  return [seen("news", `${who} 停下来了，但没交结果：hc read ${w.address}${w.machine ? `；也可能写在 ${w.machine} 上了，orch result ${run_} ${task} ${w.role} 会核对` : ""}`, `idle:${at}`)];
+}
+
+/** 每个角色最近起的那个。已经有结局的任务，只看还欠着结果的（比如 verified 以后又让它 rebase）。 */
+function scan(s: RunState, units: string, dir: string): readonly Seen[] {
+  return Object.entries(s.tasks)
+    .flatMap(([id, t]) => latestOf(currentWorkers(t)).filter((w) => w.owes !== undefined || !CLOSED.includes(unitRow(units, id)?.state ?? "")).flatMap((w) => look(s.run, dir, id, w)));
+}
+
+interface HcWait { readonly reason?: string }
+
+function hcWait(seconds: number): string {
+  const r = run(["hc", "wait", "--children", "any", "--json", "--timeout", String(seconds)]);
+  try {
+    return (JSON.parse(r.out) as HcWait).reason ?? "";
+  } catch {
+    throw new Exit(1, `hc wait 出错（${r.code}）：${r.err || r.out}`);
+  }
+}
+
+function tellAll(repo: string, runName: string, xs: readonly Seen[], key: (x: Seen) => string | undefined): void {
+  updateState(repo, runName, (now) => xs.reduce((acc, x) => {
+    const w = acc.tasks[x.task]?.workers.find((y) => y.address === x.worker.address);
+    if (!w) return acc;
+    const { told: _, ...rest } = w;
+    const told = key(x);
+    return withWorker(acc, x.task, { ...rest, ...(told ? { told } : {}) });
+  }, now));
+}
+
+export function cmdWait(args: Args): void {
+  const runName = need(args.pos[0], "run");
+  const seconds = Number(args.opt.timeout?.[0] ?? DEFAULT_SECONDS);
+  if (!Number.isInteger(seconds) || seconds < 1) throw new Exit(64, `--timeout 要写秒数，现在是 ${args.opt.timeout?.[0]}`);
+  const repo = repoRoot();
+  const dir = storeDir(repo, runName);
+  if (!loadState(repo, runName).tracked) throw new Exit(1, `编排 ${runName} 的账本是升级前建的，orch 没记谁欠结果。照旧运行 hc wait --children any --timeout 590`);
+  const deadline = Date.now() + seconds * 1000;
+  for (let why = ""; ; ) {
+    const seen = scan(loadState(repo, runName), unitsText(repo, runName), dir);
+    const fresh = seen.filter((x) => x.kind === "news" && x.worker.told !== x.key);
+    const left = Math.ceil((deadline - Date.now()) / 1000);
+    const busy = seen.some((x) => x.kind === "busy");
+    // 又在干活了：之前说的那件事过去了，再出就是新的一次
+    const over = seen.filter((x) => x.kind === "busy" && x.worker.told !== undefined && !x.worker.told.startsWith("result:"));
+    if (over.length > 0) tellAll(repo, runName, over, () => undefined);
+    if (fresh.length > 0 || why === "message" || left <= 0 || !busy) {
+      if (fresh.length > 0) tellAll(repo, runName, fresh, (x) => x.key);
+      process.stdout.write(report(seen, fresh, why === "message", busy));
+      return;
+    }
+    const began = Date.now();
+    why = hcWait(Math.min(left, LAP_SECONDS));
+    // hc 马上就返回的，歇一下再看，不空转
+    if (why !== "message" && Date.now() - began < 1000) Bun.sleepSync(1000);
+  }
+}
+
+function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean, busy: boolean): string {
+  const part = (title: string, xs: readonly Seen[]) => (xs.length > 0 ? [`${title}：`, ...xs.map((x) => `  ${x.line}`)] : []);
+  const inline = (title: string, xs: readonly Seen[]) => (xs.length > 0 ? [`${title}：${xs.map((x) => x.line).join("、")}`] : []);
+  return [
+    ...part("要处理", fresh),
+    ...(message ? ["有发给你的消息：结束这次调用就会收到"] : []),
+    ...part("之前说过、还没处理", seen.filter((x) => x.kind === "news" && !fresh.includes(x))),
+    ...inline("等你答复", seen.filter((x) => x.kind === "asking")),
+    ...inline("还在干", seen.filter((x) => x.kind === "busy")),
+    ...(!busy ? ["没有在干活的 worker：处理完上面的，再用 orch ready 看能起哪些"] : fresh.length === 0 && !message ? ["到点了，没有新情况。比 brief 的 TIMEBOX 久的，hc read 看一眼；没事就再等"] : []),
+  ].join("\n") + "\n";
+}

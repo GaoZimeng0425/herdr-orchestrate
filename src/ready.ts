@@ -13,7 +13,9 @@ export interface TerminalInfo {
 export function readiness(t: TerminalInfo): Readiness {
   if (t.state === "finished") return "exited";
   switch (t.status?.state) {
+    // done：答完一轮停下来了，和 idle 一样能收消息
     case "idle":
+    case "done":
       return "ready";
     case "blocked":
       return "blocked";
