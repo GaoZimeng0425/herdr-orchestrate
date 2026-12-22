@@ -7,6 +7,7 @@ import { landingFor, parseRunMode, pickRunMode, type RunMode } from "./mode";
 import { foreignResultPaths, pickResult, resultName } from "./results";
 import { fixFingerprint, judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
 import { detectLoop, type Round } from "./loop";
+import { BUSY_STATES, DONE_STATES, UNITS_HEADER, overlapsIn, parsePlan, parseUnits, readinessOf, unitsLine, type Plan, type Unit } from "./plan";
 import { buildMessage } from "./message";
 import { run, must, json } from "./sys";
 import { readiness, launchArgv, workerRefusal, type TerminalInfo } from "./ready";
@@ -152,9 +153,11 @@ function cmdInit(args: readonly string[]): void {
   ensureFile(`${dir}/followups.md`, "# 留到收尾修的 minor\n");
   const coordinator = coordinatorAddress();
   const home = findHome(coordinator);
-  saveState({ run: runName, repo, space: home.space, coordinator, mode, tasks: prev?.tasks ?? {} });
+  // 已有的账本保持原样：没有 planned 这个键的是加计划之前建的，不要求有计划
+  const planned = prev ? prev.planned : false;
+  saveState({ run: runName, repo, space: home.space, coordinator, mode, planned, tasks: prev?.tasks ?? {} });
   const renamed = rename("tab", home.tab, coordinatorTitle(runName, mode));
-  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, modeSource, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
+  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, modeSource, planned, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
 }
 
 /** 用户中途换级别：从下一个决定起按新级别，账本和协调者 tab 名同步改。 */
@@ -167,6 +170,94 @@ function cmdMode(args: readonly string[]): void {
   saveState({ ...s, mode });
   const renamed = rename("tab", findHome(s.coordinator).tab, coordinatorTitle(runName, mode));
   process.stdout.write(JSON.stringify({ run: runName, from: s.mode ?? null, mode, landing: landingFor(mode, loadConfig(repo).defaults.landing), tabRenamed: renamed }) + "\n");
+}
+
+const planProblems = (path: string, problems: readonly string[], next: string): string => [`计划 ${path} 有 ${problems.length} 处问题，${next}：`, ...problems.map((p) => `  - ${p}`)].join("\n");
+
+/** 读并校验 .orch/<run>/plan.toml。每次用都重新校验：协调者可能 orch plan 之后又改了它。 */
+function loadPlan(repo: string, runName: string): Plan {
+  const path = `${storeDir(repo, runName)}/plan.toml`;
+  if (!existsSync(path)) throw new Exit(1, `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），运行 orch plan ${runName}`);
+  const parsed = parsePlan(readFileSync(path, "utf8"), loadConfig(repo).roles);
+  if ("problems" in parsed) throw new Exit(1, planProblems(path, parsed.problems, `改完运行 orch plan ${runName}`));
+  return parsed.plan;
+}
+
+const loadUnits = (repo: string, runName: string): Unit[] => {
+  const path = `${storeDir(repo, runName)}/units.tsv`;
+  return existsSync(path) ? parseUnits(readFileSync(path, "utf8")) : [];
+};
+
+/** 读计划、校验，把计划里新出现的任务追加进 units.tsv。已有的行不动。 */
+function cmdPlan(args: readonly string[]): void {
+  const runName = need(flags(args).pos[0], "run 名");
+  const repo = repoRoot();
+  const s = loadState(repo, runName);
+  const dir = storeDir(repo, runName);
+  const path = `${dir}/plan.toml`;
+  if (!existsSync(path)) throw new Exit(1, `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），再运行 orch plan ${runName}`);
+  const parsed = parsePlan(readFileSync(path, "utf8"), loadConfig(repo).roles);
+  if ("problems" in parsed) throw new Exit(1, planProblems(path, parsed.problems, "改完再运行一次"));
+  const plan = parsed.plan;
+  const unitsPath = `${dir}/units.tsv`;
+  const before = existsSync(unitsPath) ? readFileSync(unitsPath, "utf8") : "";
+  const have = new Set(parseUnits(before).map((u) => u.id));
+  const added = plan.tasks.filter((t) => !have.has(t.id));
+  if (added.length > 0) writeFileSync(unitsPath, (before === "" ? `${UNITS_HEADER}\n` : before.endsWith("\n") ? before : `${before}\n`) + `${added.map(unitsLine).join("\n")}\n`);
+  saveState({ ...s, planned: true });
+  const overlaps = overlapsIn(plan);
+  process.stdout.write([
+    `计划通过：${plan.tasks.length} 个任务，${plan.acceptance.length} 条整体验收标准都有任务认领。${added.length > 0 ? `往 units.tsv 追加了 ${added.map((t) => t.id).join("、")}。` : "units.tsv 里都有了。"}`,
+    ...(overlaps.length > 0 ? [
+      "这些任务没有依赖关系、又改同一批文件，会一前一后跑。orch ready 会排好，不用改计划；确认要让它们同时改，在后起的那个上带 --allow-overlap：",
+      ...overlaps.map((o) => `  ${o.a} 和 ${o.b}：${o.paths.join("、")}`),
+    ] : []),
+    "下一步：补全 standing.md，然后 orch ready 看现在能起哪些。",
+  ].join("\n") + "\n");
+}
+
+/** 现在能起哪些、哪些在等谁。只读 units.tsv 的 state 和计划，不改任何东西。 */
+function cmdReady(args: readonly string[]): void {
+  const runName = need(flags(args).pos[0], "run 名");
+  const repo = repoRoot();
+  const plan = loadPlan(repo, runName);
+  const units = loadUnits(repo, runName);
+  const busy = units.filter((u) => BUSY_STATES.includes(u.state)).length;
+  const limit = loadConfig(repo).defaults.max_parallel;
+  const full = busy >= limit;
+  const can: string[] = [];
+  const waits: string[] = [];
+  const outside: string[] = [];
+  for (const u of units) {
+    if (DONE_STATES.includes(u.state) || ["failed", "abandoned"].includes(u.state) || BUSY_STATES.includes(u.state)) continue;
+    const r = readinessOf(plan, units, u.id, false);
+    if (r === undefined) outside.push(u.id);
+    else if (r.state === "ready") can.push(`  ${u.id}`);
+    else waits.push(`  ${u.id}  ${r.why}`);
+  }
+  process.stdout.write([
+    `在跑 ${busy} 个，上限 ${limit}${full ? "，已经满了，等有任务到 verified 再起" : ""}。`,
+    ...(can.length > 0 ? [`现在可以起${full ? "（等腾出名额）" : ""}：`, ...can] : ["现在没有可以起的。"]),
+    ...(waits.length > 0 ? ["等着：", ...waits] : []),
+    ...(outside.length > 0 ? [`不在计划里，不查依赖和文件：${outside.join("、")}`] : []),
+  ].join("\n") + "\n");
+}
+
+/**
+ * 起 worker 之前按计划拦两道：新账本必须先有计划；计划里的任务，依赖没到 verified、或者有在跑的任务在改同一批文件，就不起。
+ * 文件这一道只拦会改文件的角色：评审、调研不改文件，不用等。
+ */
+function guardPlan(runName: string, repo: string, task: string, planned: boolean | undefined, allowOverlap: boolean, readOnly: boolean): void {
+  if (planned === false) throw new Exit(1, `编排 ${runName} 还没有计划：把任务写进 ${storeDir(repo, runName)}/plan.toml（格式见 references/store.md），运行 orch plan ${runName}，再来起 worker`);
+  if (!planned) return;
+  const plan = loadPlan(repo, runName);
+  const units = loadUnits(repo, runName);
+  const r = readinessOf(plan, units, task, allowOverlap || readOnly);
+  if (r?.state === "waits") {
+    // --allow-overlap 只放行得了文件互斥，放行不了依赖：这句提示只在等文件时给
+    const files = readinessOf(plan, units, task, true)?.state === "ready";
+    throw new Exit(1, `任务 ${task} 现在不能起，${r.why}。orch ready ${runName} 看现在能起哪些${files ? "；确认要同时改，带 --allow-overlap" : ""}`);
+  }
 }
 
 function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined): void {
@@ -225,7 +316,7 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
 }
 
 function prepare(args: readonly string[]) {
-  const { pos, opt } = flags(args);
+  const { pos, opt, bool } = flags(args);
   const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
   const repo = repoRoot();
   const cfg = loadConfig(repo);
@@ -244,12 +335,13 @@ function prepare(args: readonly string[]) {
   if (!existsSync(briefPath)) throw new Exit(1, `brief 文件不存在：${briefPath}`);
   const foreign = foreignResultPaths(readFileSync(briefPath, "utf8"));
   if (foreign.length > 0) throw new Exit(1, `brief 里自己写了结果文件路径：${foreign.join(", ")}。结果路径由 orch 写进 REPORT 段（按轮次分开），从 brief 里删掉它`);
-  return { runName, task, roleName, repo, cfg, role, state, prevTask, place, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt };
+  return { runName, task, roleName, repo, cfg, role, state, prevTask, place, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt, bool };
 }
 
 function cmdSpawn(args: readonly string[]): void {
   const p = prepare(args);
   const { state: state0, prevTask, place } = p;
+  guardPlan(p.runName, p.repo, p.task, p.state.planned, p.bool.has("allow-overlap"), p.role.read_only);
   // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
   const reviewedTimes = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
   if (p.role.rules === "reviewer" && reviewedTimes >= p.cfg.defaults.max_review_rounds) {
@@ -447,8 +539,11 @@ const USAGE = `orch：编排模式的固定步骤
   orch init <run> --mode <plan|auto|bypass>     建账本，定位空间，记下级别，给协调者 tab 改名
                                                 （配置里有 defaults.mode、或账本里已有级别时可省略 --mode）
   orch mode <run> <plan|auto|bypass>            中途换级别
-  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>]
+  orch plan <run>                               校验 .orch/<run>/plan.toml，把新任务追加进 units.tsv；有问题时一次列全
+  orch ready <run>                              现在能起哪些任务、哪些在等谁（依赖没到 verified，或在跑的任务在改同一批文件）
+  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>] [--allow-overlap]
                                                 建 worktree、起 worker、命名、等就绪、发任务；--model / --effort 只换这一个 worker；
+                                                按计划拦：依赖没到 verified、或在跑的任务在改同一批文件就不起（后者只拦会改文件的角色，带 --allow-overlap 放行）；
                                                 评审轮数到了 max_review_rounds 就拒绝再起
   orch deliver <run> <task> <role> --brief <文件>  对话框处理完后补发任务
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
@@ -462,7 +557,7 @@ const USAGE = `orch：编排模式的固定步骤
         5 在 worker 里运行（worker 不向下派工）；6 修复在打转，或评审到了轮数上限；64 参数错误`;
 
 const COMMANDS: Record<string, (args: readonly string[]) => void> = {
-  config: cmdConfig, init: cmdInit, mode: cmdMode, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,
+  config: cmdConfig, init: cmdInit, mode: cmdMode, plan: cmdPlan, ready: cmdReady, spawn: cmdSpawn, deliver: cmdDeliver, stage: cmdStage, result: cmdResult, clean: cmdClean,
 };
 
 export function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): number {

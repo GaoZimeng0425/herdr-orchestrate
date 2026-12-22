@@ -8,7 +8,7 @@
 
 ## 接续
 
-1. 读 `.orch/<run>/resume.md`、`standing.md`、`units.tsv`、`ledger.tsv`。账本是权威，不从头重新推导。
+1. 读 `.orch/<run>/resume.md`、`standing.md`、`plan.toml`、`units.tsv`、`ledger.tsv`。账本是权威，不从头重新推导。
 2. `run.json` 记着每个 worker 的地址和 worktree。用 `hc ls` 按 `orch.run=<run>` 标签确认哪些还活着；死掉的按分支和 worktree 认领工作，不按旧地址。
 3. 对照 git（`git log`、分支的 head SHA）核对账本；SHA 变了的 verified 结论作废。
 4. 从第 4 步「滚动推进」继续。

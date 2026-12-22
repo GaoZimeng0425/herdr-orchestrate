@@ -36,6 +36,8 @@ export interface RunState {
   readonly coordinator: string;
   /** 旧账本没有这一项 */
   readonly mode?: RunMode;
+  /** false：orch init 之后还没 orch plan，不起 worker；true：计划校验过了。旧账本没有这一项，不要求计划 */
+  readonly planned?: boolean;
   readonly tasks: Readonly<Record<string, TaskState>>;
 }
 

@@ -3,12 +3,14 @@
 ## 起 worker
 
 ```sh
-orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>]
+orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>] [--allow-overlap]
 ```
 
 它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；`detached` 角色检出到 `--sha`，评审必须给 `--sha`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去。
 
 `--title` 只在第一次起这个任务时必填。worker 地址、worktree、tab 都记在 `.orch/<run>/run.json`，由 orch 维护，你只读。
+
+`orch ready <run>` 列出现在能起哪些、哪些在等谁。它只读 `units.tsv` 的 state 和 `plan.toml`，不改任何东西；在跑的到了 `max_parallel`、依赖没到 verified、在跑的任务在改同一批文件，都写明原因。补位前先跑它。
 
 ## 起在另一台机器
 
@@ -27,7 +29,10 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 其他对话框按 failure.md 的「什么问用户」处理。
   - 处理完运行输出里给的 `orch deliver ...` 补发。**不要再 spawn 一次**。
 - **3**：90 秒内没就绪，或者 hc 没确认送达。先 `hc read <地址>` 看清楚，不要盲目重发。
-- **1 / 64**：配置、参数或 git 出错，看报错修。
+- **1 / 64**：配置、参数或 git 出错，看报错修。按计划拦下来的也是 1，报错里写了下一步：
+  - 编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
+  - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
+  - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研）不受这一道拦。
 
 `orch result` 读到评审结果时，先原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 结论不算数 / 没评成）、各严重度的条数、fix 文件里要写的条目、`followups.md` 要抄的行。照这一段行动，不用回去数 findings。结果文件的格式不对（task 对不上、outcome、verdict、severity 不是规定的取值）时退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。
 

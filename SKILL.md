@@ -17,11 +17,11 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 ### 1. 定框
 
 - 写出**完成条件**，要能数：「5 个任务全部 verified，且按落地方式交付」。
-- 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）。
+- 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验收标准、验证命令。第 2 步把它写成计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。
 - 一个 agent 在本会话里就能做完的，**不编排**：告诉用户，直接做。
 - 定级别：配置里没有 `defaults.mode` 时，问用户这一个问题「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
 - 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（评审通过就合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。
-- 把框架讲给用户。plan、auto **停下等用户说开始**；bypass 讲完直接开始。
+- 把框架（任务、依赖、谁改哪些路径）讲给用户。plan、auto **停下等用户说开始**；bypass 讲完直接开始。
 
 完成标准：用户明确说了开始，或级别是 bypass。
 
@@ -29,9 +29,10 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 1. 在仓库根运行 `orch config`：合并全局 `<R>/roles.toml` 和项目 `.orch.toml`，校验，解析每个角色的 skill 路径。**非零退出就停下，把报错告诉用户**，不绕过。
 2. `orch init <run> --mode <级别>`：建账本 `.orch/<run>/`，定位你所在的空间，记下级别，把你的 tab 改名为 `编排 · <run> · <级别>`。用户中途换级别时运行 `orch mode <run> <级别>`。
-3. 按 `<R>/references/store.md` 补全 `standing.md` 和 `units.tsv`。
+3. 写 `.orch/<run>/plan.toml`（格式见 `<R>/references/store.md`），运行 `orch plan <run>`。它校验计划，有问题一次列全；通过后把任务追加进 `units.tsv`，并列出没有依赖关系、又改同一批文件的任务（它们会一前一后跑）。**非零退出就停下，按它列的改计划**，不手改 `units.tsv` 绕过去。
+4. 按 `<R>/references/store.md` 补全 `standing.md`。
 
-完成标准：`orch config` 退出码 0，`orch init` 成功，standing.md 写进了本次的约束，units.tsv 列出全部任务。
+完成标准：`orch config` 退出码 0，`orch init` 成功，`orch plan` 通过，standing.md 写进了本次的约束，units.tsv 列出全部任务。
 
 ### 3. 试点
 
@@ -44,7 +45,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 循环，直到完成条件满足：
 
-1. **补位**：把依赖已满足的任务用 `orch spawn` 起起来，在跑的 worker 总数不超过 `max_parallel`；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。
+1. **补位**：先 `orch ready <run>` 看现在能起哪些（依赖到了 verified、没有在跑的任务在改同一批文件、没超过 `max_parallel`），把列出来的用 `orch spawn` 起起来；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。编排中途加任务，写进 `plan.toml`，再跑一次 `orch plan <run>`。
 2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
    - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`。
@@ -82,7 +83,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 | 写 brief、起 worker | `<R>/references/brief.md` |
 | 起 worker、`orch spawn` 没成功、窗口命名 | `<R>/references/window.md` |
 | 给 worker 发消息、等 worker、回答 worker 的提问、认一条通知是什么 | `<R>/references/protocol.md` |
-| 建账本、记账 | `<R>/references/store.md` |
+| 建账本、写计划、记账 | `<R>/references/store.md` |
 | worker 失败、出错、退出、失联；要不要问用户 | `<R>/references/failure.md` |
 | 合并、交付、清理 worktree | `<R>/references/landing.md` |
 | 用户要改角色、模型、effort、agent、skill、并发数等配置 | `<R>/roles.toml` 文件头的注释 |
