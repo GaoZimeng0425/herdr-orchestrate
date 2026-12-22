@@ -17,15 +17,21 @@ FORBIDDEN   本任务特有的禁止事项（通用禁令已在角色守则里�
 SKILLS、结果文件位置、协调者地址、standing.md 全文由 `orch spawn` 自动附上，brief 里不写。本任务额外要读的 skill 用 `--skill <名>` 加。
 
 - **哪一栏填不出来，就不准起这个 worker**：说明这件活还没想清楚，先补清楚或拆小。
-- 按任务大小调整：一条命令的小活，压成一段话即可，但 GOAL、SCOPE、VERIFY、REPORT 不能少。
+- 按任务大小调整：一条命令的小活，压成一段话即可，但 GOAL、SCOPE、VERIFY、REPORT 不能少；要评审的再加 ACCEPTANCE。
+- ACCEPTANCE 一行一条、一条一个可检查的事实，别用分号把几件事塞进一行。`orch spawn` 起评审时按行切出验收点附给 reviewer：行首的 `-`、`1.` 会被去掉，比上一条缩进更深的行算上一条的续行。
 - brief 存到 `.orch/<run>/briefs/<task>-<attempt>.md`，`units.tsv` 记它的路径。
 - 重试不在旧 brief 上打补丁：写一份合并了新信息的新 brief，起新 worker。
 - SCOPE 和 `plan.toml` 里这个任务的 `files` 对齐，不比它宽：`orch` 按计划里的 `files` 判断哪些任务不能同时改，brief 里多写的路径它看不见。
 
 ## 评审 brief
 
-reviewer 由 `orch spawn ... reviewer --sha <head_sha>` 起在一个 detached worktree 里，检出在被评审的 commit 上，改了也不影响原分支。
-CONTEXT 写清：被评审的分支和 SHA、原任务的 brief 路径、实现者的结果文件路径。验收标准照 `plan.toml` 里这个任务的 `acceptance` 写。
+reviewer 由 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>` 起在一个 detached worktree 里，检出在被评审的 commit 上，改了也不影响原分支。
+
+`--task-brief` 是起实现者用的那份 brief。orch 从它的 ACCEPTANCE 栏切出验收点，按编号附给 reviewer 逐条交代；评审 brief 里不用重抄。切不出验收点就起不了评审。
+
+`orch result` 读评审结果时逐条核对，缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出 1。照它打印的提示打回重评，不裁定。
+
+评审 brief 只写这次评审额外的事。CONTEXT 写被评审的分支和 SHA、实现者的结果文件路径、上一轮的发现（复审时）；ACCEPTANCE 写这次要重点看的。
 
 ## standing.md（常驻指令）
 

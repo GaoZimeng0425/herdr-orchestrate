@@ -38,3 +38,21 @@ test("the worker is told its task id, so its report names the task and not the r
   const m = buildMessage({ task: "S", rules: "r", skills: [], brief: "b", reportPath: "p", coordinator: "t1", standing: "s" });
   expect(m).toContain("任务 id：S");
 });
+
+test("a role checked as a review is handed the acceptance items with their numbers, between BRIEF and REPORT", () => {
+  const m = buildMessage({
+    task: "A", rules: "r", skills: [], brief: "GOAL 评审 A",
+    acceptance: ["非空时文案提到企业名。", "结果文件含 cause。"],
+    reportPath: "p", coordinator: "t", standing: "s",
+  });
+  expect(m).toContain("1. 非空时文案提到企业名。\n2. 结果文件含 cause。");
+  expect(m).toContain("orch result 读结果时会核对");
+  const [brief, acceptance, report] = ["GOAL 评审 A", "## ACCEPTANCE", "## REPORT"].map((s) => m.indexOf(s));
+  expect(brief).toBeLessThan(acceptance);
+  expect(acceptance).toBeLessThan(report);
+});
+
+test("any other role gets no acceptance section", () => {
+  const m = buildMessage({ task: "A", rules: "r", skills: [], brief: "b", reportPath: "p", coordinator: "t", standing: "s" });
+  expect(m).not.toContain("## ACCEPTANCE");
+});

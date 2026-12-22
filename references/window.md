@@ -3,10 +3,10 @@
 ## 起 worker
 
 ```sh
-orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--skill <名>]... [--on <机器>] [--allow-overlap]
+orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--allow-overlap]
 ```
 
-它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；`detached` 角色检出到 `--sha`，评审必须给 `--sha`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去。
+它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；`detached` 角色检出到 `--sha`，评审必须给 `--sha` 和 `--task-brief`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去（评审的还带上任务 brief 里切出来的验收点）。
 
 `--title` 只在第一次起这个任务时必填。worker 地址、worktree、tab 都记在 `.orch/<run>/run.json`，由 orch 维护，你只读。
 
@@ -33,8 +33,9 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
   - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
   - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研）不受这一道拦。
+  - `result = "review"` 的角色（评审）：缺 `--sha` 或 `--task-brief` 是 64；`--sha` 不是那台仓库里的提交、任务 brief 的 ACCEPTANCE 栏切不出验收点是 1。这些都起不了评审。
 
-`orch result` 读到评审结果时，先原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 结论不算数 / 没评成）、各严重度的条数、fix 文件里要写的条目、`followups.md` 要抄的行。照这一段行动，不用回去数 findings。结果文件的格式不对（task 对不上、outcome、verdict、severity 不是规定的取值）时退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。
+`orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，照提示打回重评，不裁定（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 结论不算数 / 没评成）、各严重度的条数、fix 文件里要写的条目、`followups.md` 要抄的行。照这一段行动，不用回去数 findings。
 
 `orch result` 另有退出码 **4**：结果文件已经打出来了，但这个角色是只读的（roles.toml 里 `read_only = true`，现在是评审和调研），它的目录和起跑时不一样，输出里有改动清单；或者目录现在读不了，输出里是原因。这份结论先别用。
 

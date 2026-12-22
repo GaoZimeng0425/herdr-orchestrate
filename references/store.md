@@ -85,7 +85,7 @@ state 取值：`pending`（依赖未满足）→ `ready` → `running` → `revi
  "deviations":[], "followups":[], "questions":[]}
 ```
 
-reviewer 另加 `"verdict"` 和 `"findings":[{"file","line","severity","summary"}]`。
+reviewer 另加 `"verdict"`、`"findings":[{"file","line","severity","summary","evidence"}]` 和 `"coverage":[{"n","status","evidence","reason"}]`（逐条对照任务 brief 的验收点，写法见 roles/reviewer.md）；`orch result` 读评审结果时会逐条核对。
 
 `orch result` 核对格式：task 对得上、outcome、verdict、severity 都是规定的取值，不对就退出码 1，让 worker 只改格式、不改结论地重写。评审的结论由它判，照它打出来的那段行动：有 blocker 或 major、或者 verdict 是 `verifier-failed`，是要修；`verifier-blocked`、评审者自己报 failed 或 blocked，是结论不算数；其余通过。minor 它会列成可以直接抄进 `followups.md` 的行。
 

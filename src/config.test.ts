@@ -109,6 +109,12 @@ skills = ["code-review"]
   test("a role without rules is an error", () => {
     expect(() => parseConfig(GLOBAL, "[docs]\nskills = []")).toThrow("docs.rules");
   });
+
+  test("a role declares how its results are checked; only review exists", () => {
+    expect(parseConfig(GLOBAL, null).roles.reviewer.result).toBeUndefined();
+    expect(parseConfig(GLOBAL, '[reviewer]\nresult = "review"').roles.reviewer.result).toBe("review");
+    expect(() => parseConfig(GLOBAL, '[reviewer]\nresult = "audit"')).toThrow("reviewer.result");
+  });
 });
 
 describe("resolveRole", () => {

@@ -13,7 +13,8 @@
 #   effort           effort 档位（不写就用 defaults.effort）：low / medium / high / xhigh / max
 #                    只换一次派发不改这里：orch spawn --model <名> --effort <档>，只影响这一个 worker
 #   worktree         branch：在任务分支上建 worktree；detached：检出到 --sha 的独立 worktree；none：直接在仓库根目录
-#   read_only       true 时 orch 在起 worker 前记下它目录的样子，orch result 时比对，有改动就退出码 4。给不该改任何东西的角色用
+#   read_only        true 时 orch 在起 worker 前记下它目录的样子，orch result 时比对，有改动就退出码 4。给不该改任何东西的角色用
+#   result           结果文件怎么校验（不写就不查）：review = 评审结果，起 worker 必须带 --sha 和 --task-brief，orch result 逐条核对验收点
 #
 # 模型和 effort 按角色定，依据是出错以后谁来兜底、兜底多贵：
 #   没人兜底（评审），或最费推理的找根因（修复）—— opus + high。
@@ -65,6 +66,7 @@ skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-beha
 worktree = "detached"
 read_only = true                           # 产出是结论，不该动代码；动了，orch result 会指出来
 model = "opus"                             # 最后一道关卡，漏掉的 blocker 没有别人兜
+result = "review"                         # 结果按评审校验：起它必须带 --sha 和 --task-brief，orch result 逐条核对验收点
 effort = "high"
 
 [explorer]

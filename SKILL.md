@@ -48,8 +48,9 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 1. **补位**：先 `orch ready <run>` 看现在能起哪些（依赖到了 verified、没有在跑的任务在改同一批文件、没超过 `max_parallel`），把列出来的用 `orch spawn` 起起来；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。编排中途加任务，写进 `plan.toml`，再跑一次 `orch plan <run>`。
 2. **等**：`hc wait --children any --timeout 590`（Bash 工具的 `timeout` 给 600000）。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。超时返回只是例行检查，不是失败。
 3. **处理每个事件**，先记账再行动：
-   - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --brief ...`。
+   - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>`；任务 brief 的验收点由 orch 抽出来附给 reviewer。
    - 评审回来：`orch result <run> <task> reviewer` 原样打出结果文件，后面跟 orch 判的结论，照它行动：
+     - 退出码 1 → 提示里写明是哪种、怎么做：不合格的（验收点没逐条交代、发现没有证据、提交号对不上）打回重评，不裁定；格式不对的让它只改格式、不改结论地重写。
      - 要修 → 把它列的条目写成 fix 文件发给**原来的** implementer（格式见 protocol.md），`orch stage <run> <task> "修复 #n"`。同一份 fix 里不夹 minor；minor 按它列的行抄进 `followups.md`，留到收尾一次修。
      - 通过 → `ledger.tsv` 记结论，`orch stage <run> <task> done`。它提醒了「只做了类型检查」的，按 brief 判断改没改行为：改了行为的要高于 type-check-only 才算 verified。
      - 结论不算数 → 验证被环境挡住的，资源空出来后重评，不记成通过；评审者停下来问了的，写 answer 文件回答。

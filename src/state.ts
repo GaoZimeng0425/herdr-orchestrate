@@ -19,8 +19,12 @@ export interface Worker {
   readonly machine?: string;
   /** 只读角色（roles.toml 的 read_only）起跑时的目录快照 */
   readonly snapshot?: Snapshot;
-  /** 给了 --sha 的角色检出的提交和它的 tree；orch result 靠它认出「修了又绕回原样」 */
-  readonly reviewed?: { readonly sha: string; readonly tree: string };
+  /** 按评审校验的角色：这次要评的提交，全长 */
+  readonly sha?: string;
+  /** 被评提交的 tree；orch result 靠它认出「修了又绕回原样」 */
+  readonly tree?: string;
+  /** 起它时附上的验收点（任务 brief 的 ACCEPTANCE）。升级前起的 worker 没有这一项，它的结果内容就不查 */
+  readonly acceptance?: readonly string[];
 }
 
 export interface TaskState {
