@@ -1,0 +1,65 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { parseConfig, resolveSkills, type Config, type Role } from "./config";
+import { parsePlan, parseUnits, type Plan, type Unit } from "./plan";
+import { existingFiles, runAt, type Place } from "./remote";
+import { storeDir } from "./state";
+import { must } from "./sys";
+
+// 各个命令共用的：报错退出、读配置、读计划和任务清单。
+
+export const SKILL_DIR = resolve(import.meta.dir, "..");
+export const HOME = homedir();
+
+export class Exit extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message);
+  }
+}
+
+export function repoRoot(): string {
+  return must(["git", "rev-parse", "--show-toplevel"]);
+}
+
+export function loadConfig(repo: string): Config {
+  const project = `${repo}/.orch.toml`;
+  return parseConfig(readFileSync(`${SKILL_DIR}/roles.toml`, "utf8"), existsSync(project) ? readFileSync(project, "utf8") : null);
+}
+
+export function need(value: string | undefined, what: string): string {
+  if (!value) throw new Exit(64, `缺少参数：${what}`);
+  return value;
+}
+
+export function skillsAt(place: Place, names: readonly string[]) {
+  const candidates = names.flatMap((n) => [`${place.repo}/.claude/skills/${n}/SKILL.md`, `${place.home}/.claude/skills/${n}/SKILL.md`]);
+  return resolveSkills(names, place.repo, place.home, existingFiles(place, candidates));
+}
+
+export const planProblems = (path: string, problems: readonly string[], next: string): string => [`计划 ${path} 有 ${problems.length} 处问题，${next}：`, ...problems.map((p) => `  - ${p}`)].join("\n");
+
+/** 读并校验 .orch/<run>/plan.toml。每次用都重新校验：协调者可能 orch plan 之后又改了它。 */
+export function loadPlan(repo: string, runName: string): Plan {
+  const path = `${storeDir(repo, runName)}/plan.toml`;
+  if (!existsSync(path)) throw new Exit(1, `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），运行 orch plan ${runName}`);
+  const parsed = parsePlan(readFileSync(path, "utf8"), loadConfig(repo).roles);
+  if ("problems" in parsed) throw new Exit(1, planProblems(path, parsed.problems, `改完运行 orch plan ${runName}`));
+  return parsed.plan;
+}
+
+export const loadUnits = (repo: string, runName: string): Unit[] => {
+  const path = `${storeDir(repo, runName)}/units.tsv`;
+  return existsSync(path) ? parseUnits(readFileSync(path, "utf8")) : [];
+};
+
+/** 把提交号在这里写成全长；不是这台仓库里的提交返回 undefined。end-of-options：提交号出自模型，不能被当成选项。 */
+export function fullShaAt(place: Place, sha: string): string | undefined {
+  const r = runAt(place, ["git", "-C", place.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${sha}^{commit}`]);
+  return r.code === 0 ? r.out : undefined;
+}
+
+/** 评审类的角色：结果按评审判定，任务跟着它的结论走。只写了守则、没写 result 的自定义角色也算。 */
+export const isReview = (role: Pick<Role, "rules" | "result">): boolean => role.result === "review" || role.rules === "reviewer";
+
+export const readOnlyIn = (cfg: Config) => (role: string): boolean => cfg.roles[role]?.read_only ?? false;
