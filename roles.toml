@@ -10,6 +10,7 @@
 #   model            模型（不写就用 defaults.model）：Claude Code 的别名（opus / sonnet / haiku 等）或完整模型名
 #   effort           effort 档位（不写就用 defaults.effort）：low / medium / high / xhigh / max
 #   worktree         branch：在任务分支上建 worktree；detached：检出到 --sha 的独立 worktree；none：直接在仓库根目录
+#   result           结果文件怎么校验（不写就不查）：review = 评审结果，起 worker 必须带 --sha 和 --task-brief，orch result 逐条核对验收点
 #
 # 模型和 effort 按角色定，依据是出错以后谁来兜底、兜底多贵：
 #   没人兜底（评审），或最费推理的找根因（修复）—— opus + high。
@@ -59,6 +60,7 @@ skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-beha
 # command = "opencode --standalone --auto"   # 待修：opencode 不会提交 hc send 粘贴进去的多行消息
 worktree = "detached"
 model = "opus"                             # 最后一道关卡，漏掉的 blocker 没有别人兜
+result = "review"                         # 结果按评审校验：起它必须带 --sha 和 --task-brief，orch result 逐条核对验收点
 effort = "high"
 
 [explorer]

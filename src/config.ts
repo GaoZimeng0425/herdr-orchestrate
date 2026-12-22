@@ -29,6 +29,8 @@ export interface Role extends Dials {
   readonly optional_skills: readonly string[];
   readonly command?: string;
   readonly worktree: WorktreeMode;
+  /** 结果文件怎么校验：review = 评审结果，起它必须带 --sha 和 --task-brief，orch result 逐条核对验收点 */
+  readonly result?: "review";
 }
 
 /** 另一台经 hc 连着的机器：worker 可以起在那台上，结果仍写回本机的账本。 */
@@ -50,7 +52,7 @@ export interface Config {
 type Table = Record<string, unknown>;
 
 const DEFAULT_KEYS = ["max_parallel", "max_attempts", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
-const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort"];
+const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort", "result"];
 const COORDINATOR_KEYS = ["skills", "optional_skills"];
 const MACHINE_KEYS = ["repo", "space", "coordinator", "max_parallel", "shell"];
 // worker 经这个 shell 的 -lic 启动，才能拿到那台 .zshrc 里的 PATH（claude、bun 全局命令）
@@ -132,6 +134,7 @@ function parseRole(t: Table, name: string): Role {
     optional_skills: strList(t, "optional_skills", name),
     command: t.command === undefined ? undefined : str(t, "command", name),
     worktree: t.worktree === undefined ? "branch" : oneOf(t, "worktree", name, ["branch", "detached", "none"] as const),
+    result: t.result === undefined ? undefined : oneOf(t, "result", name, ["review"] as const),
     ...parseDials(t, name),
   };
 }

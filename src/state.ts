@@ -10,6 +10,10 @@ export interface Worker {
   readonly delivered: boolean;
   /** 起在另一台时的机器名；本机为空 */
   readonly machine?: string;
+  /** 按评审校验的角色：这次要评的提交，全长 */
+  readonly sha?: string;
+  /** 起它时附上的验收点（任务 brief 的 ACCEPTANCE）。升级前起的 worker 没有这一项，它的结果内容就不查 */
+  readonly acceptance?: readonly string[];
 }
 
 export interface TaskState {

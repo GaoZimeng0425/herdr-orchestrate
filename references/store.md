@@ -34,7 +34,7 @@ state 取值：`pending`（依赖未满足）→ `ready` → `running` → `revi
  "deviations":[], "followups":[], "questions":[]}
 ```
 
-reviewer 另加 `"verdict"` 和 `"findings":[{"file","line","severity","summary"}]`。
+reviewer 另加 `"verdict"`、`"findings":[{"file","line","severity","summary","evidence"}]` 和 `"coverage":[{"n","status","evidence","reason"}]`（逐条对照任务 brief 的验收点，写法见 roles/reviewer.md）；`orch result` 读评审结果时会逐条核对。
 
 ## ledger.tsv
 
