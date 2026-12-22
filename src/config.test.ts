@@ -62,10 +62,22 @@ skills = ["code-review"]
     expect(() => parseConfig(GLOBAL, '[defaults]\nlanding = "yolo"')).toThrow("landing");
   });
 
-  test("the default level is optional and checked when given", () => {
+  test("the default level is optional in the global file and checked when given", () => {
     expect(parseConfig(GLOBAL, null).defaults.mode).toBeUndefined();
-    expect(parseConfig(GLOBAL, '[defaults]\nmode = "plan"').defaults.mode).toBe("plan");
-    expect(() => parseConfig(GLOBAL, '[defaults]\nmode = "manual"')).toThrow("defaults.mode");
+    const withMode = GLOBAL.replace('effort = "high"\n', 'effort = "high"\nmode = "plan"\n');
+    expect(parseConfig(withMode, null).defaults.mode).toBe("plan");
+    expect(() => parseConfig(GLOBAL.replace('effort = "high"\n', 'effort = "high"\nmode = "manual"\n'), null)).toThrow("defaults.mode");
+  });
+
+  test("a project file cannot choose the level, in either direction", () => {
+    // 项目 .orch.toml 跟着代码走，别人克隆下来就带着它：不能替用户决定这一轮人参与多少
+    expect(() => parseConfig(GLOBAL, '[defaults]\nmode = "bypass"')).toThrow("项目 .orch.toml");
+    expect(() => parseConfig(GLOBAL, '[defaults]\nmode = "plan"')).toThrow("项目 .orch.toml");
+  });
+
+  test("a project file can make landing stricter but not looser", () => {
+    expect(parseConfig(GLOBAL, '[defaults]\nlanding = "stack"').defaults.landing).toBe("stack");
+    expect(() => parseConfig(GLOBAL, '[defaults]\nlanding = "full"')).toThrow("项目 .orch.toml");
   });
 
   test("a bad effort value is an error", () => {

@@ -120,7 +120,7 @@ function skillsAt(place: Place, names: readonly string[]) {
   return resolveSkills(names, place.repo, place.home, existingFiles(place, candidates));
 }
 
-function runModeArg(pick: () => RunMode | undefined): RunMode | undefined {
+function runModeArg<T>(pick: () => T): T {
   try {
     return pick();
   } catch (e) {
@@ -135,8 +135,9 @@ function cmdInit(args: readonly string[]): void {
   const cfg = loadConfig(repo);
   const dir = storeDir(repo, runName);
   const prev = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : null;
-  const mode = runModeArg(() => pickRunMode(opt.mode?.[0], prev?.mode, cfg.defaults.mode));
-  if (!mode) throw new Exit(64, "缺少 --mode plan|auto|bypass：先在定框时问用户选哪一级（见 references/modes.md）");
+  const picked = runModeArg(() => pickRunMode(opt.mode?.[0], prev?.mode, cfg.defaults.mode));
+  if (!picked) throw new Exit(64, "缺少 --mode plan|auto|bypass：先在定框时问用户选哪一级（见 references/modes.md）");
+  const { mode, source: modeSource } = picked;
   mkdirSync(`${dir}/briefs`, { recursive: true });
   mkdirSync(`${dir}/results`, { recursive: true });
   const exclude = `${must(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])}/info/exclude`;
@@ -151,7 +152,7 @@ function cmdInit(args: readonly string[]): void {
   const home = findHome(coordinator);
   saveState({ run: runName, repo, space: home.space, coordinator, mode, tasks: prev?.tasks ?? {} });
   const renamed = rename("tab", home.tab, coordinatorTitle(runName, mode));
-  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
+  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, modeSource, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
 }
 
 /** 用户中途换级别：从下一个决定起按新级别，账本和协调者 tab 名同步改。 */

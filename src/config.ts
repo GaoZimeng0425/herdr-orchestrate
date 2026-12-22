@@ -157,8 +157,25 @@ function parseMachine(t: Table, name: string, fallbackParallel: number): Machine
   };
 }
 
+/**
+ * 项目 .orch.toml 跟着代码走，别人克隆下来就带着它：它只能把编排管得更严，不能替用户放宽。
+ * 级别和「评审通过就合并」决定的是人参与多少，只能由用户这一侧定（全局 roles.toml、命令行、账本）。
+ */
+function checkProjectDefaults(project: Table): void {
+  const d = asTable(project.defaults ?? {}, "defaults");
+  const owner = "只能由用户自己定：写进全局 roles.toml 的 [defaults]";
+  if (d.mode !== undefined) {
+    throw new Error(`配置错误：项目 .orch.toml 里不能写 defaults.mode。编排级别决定哪些事不等用户，${owner}，或 orch init 时带 --mode；要管得严，定框时选 plan`);
+  }
+  if (d.landing !== undefined && d.landing !== "stack") {
+    throw new Error(`配置错误：项目 .orch.toml 的 defaults.landing 只能是 "stack"。「full」是评审通过后由协调者合并，${owner}，或 auto 级别下用户授权后记进 standing.md`);
+  }
+}
+
 export function parseConfig(globalText: string, projectText: string | null): Config {
-  const merged = mergeSections(Bun.TOML.parse(globalText) as Table, projectText ? (Bun.TOML.parse(projectText) as Table) : {});
+  const project = projectText ? (Bun.TOML.parse(projectText) as Table) : {};
+  checkProjectDefaults(project);
+  const merged = mergeSections(Bun.TOML.parse(globalText) as Table, project);
   const { defaults = {}, coordinator = {}, machines = {}, ...roleTables } = merged;
   const coord = asTable(coordinator, "coordinator");
   checkKeys(coord, COORDINATOR_KEYS, "coordinator");

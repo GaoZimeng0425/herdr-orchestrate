@@ -4,7 +4,7 @@
 
 ## 选和切
 
-- **选**：定框时问用户一次「这次用哪一级」，默认推荐 auto；然后 `orch init <run> --mode <级别>`。roles.toml 或项目 `.orch.toml` 写了 `defaults.mode` 就不问，用那个值。
+- **选**：定框时问用户一次「这次用哪一级」，默认推荐 auto；然后 `orch init <run> --mode <级别>`。全局 roles.toml 写了 `defaults.mode` 就不问，用那个值。项目 `.orch.toml` 里不许写：仓库里的文件跟着代码走，不能替用户决定人参与多少，写了 `orch config` 会报错。`orch init` 的输出里 `modeSource` 写着级别从哪来：`flag` 命令行、`ledger` 上一轮的账本、`config` 配置。
 - **切**：用户中途说换级别，就 `orch mode <run> <级别>`，从下一个决定起按新级别办；已经交给用户、还没回的问题照旧等。
 - 当前级别记在 `run.json` 的 `mode`，协调者 tab 名显示为 `编排 · <run> · <级别>`。接手别的会话留下的编排，先读这一项。
 
@@ -25,7 +25,7 @@
 - worker 的提问、权限请求：能从任务说明推出答案就回答，推不出就问用户。
 - 小决策：自己定，记进 `decisions.tsv`。
 - 大决策：改产品范围、加云端依赖、花钱或对外的动作、跨模块的架构选择、推翻用户定过的方案，都问用户，一次一个问题。
-- 落地：按 `defaults.landing`；用户在定框时授权了 full 就走 full。
+- 落地：按 `defaults.landing`；用户在定框时授权了 full 就走 full。`defaults.landing = "full"` 同样只能写在全局 roles.toml，项目 `.orch.toml` 里只能写 `stack`。
 
 ### bypass：不停，事后汇报
 

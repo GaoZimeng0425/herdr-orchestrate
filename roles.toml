@@ -1,6 +1,8 @@
 # 角色配置。项目根的 .orch.toml 可逐项覆盖（同样的表结构）：
 # 同名的键整体替换，列表也是整个替换、不追加；没写的键沿用这里的值。拼错的键会报错。
 # 改完运行 orch config 校验，并查看每个角色最终用的命令和 skill 路径。
+# 例外：defaults.mode 和 defaults.landing = "full" 只能写在这里。项目 .orch.toml 跟着代码走，别人克隆下来就带着它，
+# 它只能把编排管得更严（比如 landing = "stack"），不能替用户决定这一轮人参与多少；写了 orch config 会报错。
 #
 # 角色的键：
 #   rules            守则文件名，对应 roles/<rules>.md
@@ -31,8 +33,8 @@
 [defaults]
 max_parallel = 4
 max_attempts = 3                           # 同一任务连续失败几次就熔断
-landing = "stack"                          # auto 级别下的落地方式。stack：用户合并；full：评审通过后由协调者合并（需用户授权）。plan 固定 stack，bypass 固定 full
-# mode = "auto"                            # 编排级别 plan / auto / bypass，见 references/modes.md。不写时协调者在定框时问用户
+landing = "stack"                          # auto 级别下的落地方式。stack：用户合并；full：评审通过后由协调者合并（需用户授权）。plan 固定 stack，bypass 固定 full。项目 .orch.toml 里只能写 stack
+# mode = "auto"                            # 编排级别 plan / auto / bypass，见 references/modes.md。不写时协调者在定框时问用户。只能写在这里，项目 .orch.toml 里写会报错
 worktree_dir = "../{repo}-{task}"          # 占位符：{repo} {task} {run} {role}
 branch = "orch/{run}/{task}"
 command = "claude-login --model {model} --effort {effort}"   # 占位符换成该角色的 model / effort，自动带引号

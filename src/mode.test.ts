@@ -29,16 +29,16 @@ describe("landingFor", () => {
 });
 
 describe("pickRunMode", () => {
-  test("the command line wins over the ledger and the config", () => {
-    expect(pickRunMode("bypass", "plan", "auto")).toBe("bypass");
+  test("the command line wins over the ledger and the config, and says where it came from", () => {
+    expect(pickRunMode("bypass", "plan", "auto")).toEqual({ mode: "bypass", source: "flag" });
   });
 
   test("re-running init keeps the level already in the ledger", () => {
-    expect(pickRunMode(undefined, "plan", "auto")).toBe("plan");
+    expect(pickRunMode(undefined, "plan", "auto")).toEqual({ mode: "plan", source: "ledger" });
   });
 
   test("falls back to the configured default", () => {
-    expect(pickRunMode(undefined, undefined, "auto")).toBe("auto");
+    expect(pickRunMode(undefined, undefined, "auto")).toEqual({ mode: "auto", source: "config" });
   });
 
   test("with nothing chosen anywhere it leaves the question to the user", () => {
