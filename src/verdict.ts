@@ -38,6 +38,12 @@ export interface Review {
 
 /** 先用 resultProblem 核对过。格式不对时返回原因，对的时候返回结论。 */
 export function judgeReview(result: Record<string, unknown>): Review | string {
+  // 没评成的评审者（自己报了失败，或停下来问了）没有结论可查，不写 verdict 和 findings 也不算格式不对
+  if (result.outcome !== "succeeded") {
+    if (result.outcome === "failed") return { judgement: "failed", why: "评审者自己报了失败，原因在结果文件里，按 failure.md 的重试表处理", fix: [], minor: [] };
+    const n = Array.isArray(result.questions) ? result.questions.length : 0;
+    return { judgement: "blocked", why: `评审者停下来问了 ${n} 个问题，见结果文件的 questions；写 answer 文件回答后它接着评`, fix: [], minor: [] };
+  }
   if (!DEPTHS.includes(result.verdict as (typeof DEPTHS)[number])) return `verdict 是 ${JSON.stringify(result.verdict)}，只能是 ${DEPTHS.join(" / ")}`;
   if (!Array.isArray(result.findings)) return `findings 是 ${JSON.stringify(result.findings)}，应该是列表`;
   const findings: Finding[] = [];
@@ -54,11 +60,6 @@ export function judgeReview(result: Record<string, unknown>): Review | string {
   const fix = findings.filter((f) => f.severity !== "minor");
   const depth = result.verdict;
 
-  if (result.outcome === "failed") return { judgement: "failed", why: "评审者自己报了失败，原因在结果文件里，按 failure.md 的重试表处理", fix: [], minor: [] };
-  if (result.outcome === "blocked") {
-    const n = Array.isArray(result.questions) ? result.questions.length : 0;
-    return { judgement: "blocked", why: `评审者停下来问了 ${n} 个问题，见结果文件的 questions；写 answer 文件回答后它接着评`, fix: [], minor: [] };
-  }
   if (fix.length > 0) return { judgement: "fix", why: "有 blocker 或 major。把这些条目写成 fix 文件发给原来的实现者，不夹 minor", fix, minor };
   if (depth === "verifier-failed") return { judgement: "fix", why: "验证命令没过（verifier-failed）。把结果文件 evidence 里的命令和输出写成 fix，发给原来的实现者", fix, minor };
   if (depth === "verifier-blocked") return { judgement: "blocked", why: "验证被环境挡住（verifier-blocked），这个结论不算数。资源空出来后重评，不要记成通过", fix, minor };

@@ -40,6 +40,11 @@ describe("judgeReview", () => {
     expect(only(judgeReview(review({ outcome: "blocked", questions: ["要不要改接口？"] })))).toEqual({ judgement: "blocked", why: expect.stringContaining("1 个问题"), fix: [], minor: [] });
   });
 
+  test("a reviewer that failed or stopped to ask need not have written a verdict or findings at all", () => {
+    expect(only(judgeReview({ outcome: "failed" }))).toMatchObject({ judgement: "failed", fix: [], minor: [] });
+    expect(only(judgeReview({ outcome: "blocked", questions: ["要不要改接口？"] }))).toMatchObject({ judgement: "blocked", fix: [], minor: [] });
+  });
+
   test("a pass that only type-checked says so", () => {
     expect(only(judgeReview(review({ verdict: "type-check-only" })))).toEqual({ judgement: "pass", why: expect.stringContaining("type-check-only"), fix: [], minor: [] });
   });
