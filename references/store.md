@@ -5,7 +5,7 @@
 
 | 文件 | 写者 | 内容 |
 |---|---|---|
-| `run.json` | `orch` 命令 | 级别（`mode`）、有没有计划（`planned`）、worker 地址、worktree、tab；只读角色起跑时的目录快照；评审检出的提交和它的代码指纹；你只读，换级别用 `orch mode` |
+| `run.json` | `orch` 命令 | 级别（`mode`）、有没有计划（`planned`）、worker 地址、worktree、tab；只读角色起跑时的目录快照；评审检出的提交和它的代码指纹；整体验证合了哪些提交、过了哪些命令；你只读，换级别用 `orch mode` |
 | `standing.md` | 协调者 | 常驻指令（见 brief.md） |
 | `plan.toml` | 协调者 | 计划：任务、依赖、能改的路径；`orch plan` 校验（见下面） |
 | `units.tsv` | `orch` 命令 | 一个任务一行，原地更新；你只读 |
@@ -48,13 +48,14 @@ verify = "bun test src/profile"
 ```
 
 - `goal`：一句话的完成条件，和定框时讲给用户的一致。
-- `[[acceptance]]`：整体验收标准，`tasks` 写这条标准落在哪个任务上。没有任务认领的一条没有人会查，`orch plan` 会拒绝。没有可以不写。
+- `setup`：可以不写。整体验证时在新合出来的目录里先跑的命令，比如 `setup = "bun install"`。新目录里没有被忽略的文件，要用 `.env` 之类的也在这里拷过去。
+- `[[acceptance]]`：整体验收标准，写用户能看到的结果，收尾时 `orch verify` 在合好的代码上逐条核对（见 landing.md「整体验证」）；`tasks` 写这条标准落在哪个任务上。没有任务认领的一条没有人会查，`orch plan` 会拒绝。没有可以不写。
 - `[[tasks]]`：
-  - `id`：字母、数字、`. _ -`，不超过 48 个字符。它会进分支名、worktree 目录名、结果文件名。
+  - `id`：字母、数字、`. _ -`，不超过 48 个字符。它会进分支名、worktree 目录名、结果文件名。`final` 留给整体验证用。
   - `role`：roles.toml 里的角色。
   - `deps`：必须先到 verified 的任务。不能依赖计划里没有的任务，不能成环。
   - `files`：能改的路径，相对仓库根；目录以 `/` 结尾，支持 `*` 和 `**`。带通配符的只算第一个通配符前面的目录，罩住下面的全部（`src/a*.ts` 和 `src/b*.ts` 算都改 `src/`）。
-  - `verify`：能证明这个任务成了的命令。
+  - `verify`：能证明这个任务成了的命令，在仓库根目录跑。整体验证时会在别的目录里再跑一遍，不要写死 worktree 的路径。
   - 调研、评审这类只读角色（`read_only = true`）不改文件，`files`、`verify` 可以不写。
 
 每个任务的验收点不写在计划里，写在它的 brief 的 ACCEPTANCE 栏（见 brief.md）：起评审时 orch 从那里切出来，逐条核对。
@@ -81,6 +82,8 @@ verify = "bun test src/profile"
 `deps` 多个用逗号分开。`attempts` 只记失败后的重新派发，起的时候带 `--retry`、或者上一个同角色的 worker 自己报了失败，才加一：同一任务换角色（实现→评审）、换阶段（提案→实现）、修复轮都不带。
 
 state 取值：`pending`（依赖未满足）→ `ready` → `running` → `review` → `fixing` → `verified` → `landed`；终态另有 `failed`、`abandoned`。`verified`、`landed` 算依赖已满足；`running`、`review`、`fixing` 算还占着文件。
+
+`final` 这一行是 `orch verify` 起评审时加的，不在计划里，不占名额。
 
 直接写进表里、不在计划里的任务，`orch ready` 单列出来，`orch spawn` 不查它的依赖和文件。
 

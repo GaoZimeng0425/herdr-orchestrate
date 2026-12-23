@@ -1,5 +1,7 @@
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { mustAt, type Place } from "./remote";
 import type { Snapshot } from "./state";
+import { must } from "./sys";
 
 // 目录快照：只读角色起跑时和交结果时各拍一份，对不上就是它改了东西。
 // 看不见的两类：本来就没提交的文件又改了内容（状态行没变），以及被 .gitignore 忽略的文件。
@@ -10,6 +12,17 @@ export function snapshotAt(place: Place, dir: string): Snapshot {
   const i = out.indexOf("\n---");
   const dirty = out.slice(i + 5);
   return { head: out.slice(0, i), dirty: dirty ? dirty.split("\n") : [] };
+}
+
+/** 没提交的内容的指纹：已跟踪文件的改动，加上每个没跟踪（也没被忽略）的文件。补上快照看不见的第一类；只用在本机。 */
+export function contentAt(dir: string): string {
+  const git = (...args: string[]) => must(["git", "-C", dir, "--no-optional-locks", ...args]);
+  const files = git("ls-files", "-z", "--others", "--exclude-standard").split("\0").filter(Boolean).sort();
+  const hashes = files.map((f) => {
+    const at = lstatSync(`${dir}/${f}`, { throwIfNoEntry: false });
+    return `${f} ${at?.isFile() ? Bun.hash(readFileSync(`${dir}/${f}`)) : at?.isSymbolicLink() ? readlinkSync(`${dir}/${f}`) : ""}`;
+  });
+  return Bun.hash([git("diff", "HEAD", "--binary", "--no-ext-diff"), ...hashes].join("\n")).toString(36);
 }
 
 export interface SnapshotDiff {

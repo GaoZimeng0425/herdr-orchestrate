@@ -2,7 +2,7 @@ import type { Config } from "./config";
 import { Exit, isReview, loadPlan, unitsText } from "./context";
 import { DECIDING, unitRow, type UnitRow } from "./ledger";
 import { withLock } from "./lock";
-import { BUSY_STATES, parseUnits, readinessOf, type Plan, type Unit } from "./plan";
+import { BUSY_STATES, FINAL, parseUnits, readinessOf, type Plan, type Unit } from "./plan";
 import { currentWorkers, latestOf, loadState, saveState, storeDir, type RunState, type Start } from "./state";
 
 // 起 worker 的闸门：有没有计划、依赖和文件、并发上限、失败熔断。
@@ -11,7 +11,7 @@ import { currentWorkers, latestOf, loadState, saveState, storeDir, type RunState
 /** 占位最多算这么久。平时进程一退出就不算了，这条只防进程号被别的程序捡去用。 */
 const START_TTL_MS = 15 * 60_000;
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -57,7 +57,7 @@ const sinceOf = (s: RunState, id: string): number => s.tasks[id]?.since ?? s.sta
 
 /** 占着名额的任务。数的是任务不是 worker：同一个任务的实现者在等评审时是闲着的，两个人只占一个名额。 */
 export function occupied(cfg: Config, s: RunState, units: string): readonly Occupied[] {
-  const busy = parseUnits(units).filter((u) => BUSY_STATES.includes(u.state))
+  const busy = parseUnits(units).filter((u) => BUSY_STATES.includes(u.state) && !(u.id === FINAL && s.final)) // 整体验证说要修时，要给修它的任务让位
     .flatMap((u) => machinesOf(cfg, s, u.id, unitRow(units, u.id)).map((machine): Occupied => ({ task: u.id, state: deciding(s, u.id, u.state) ? `${u.state}，等确认` : u.state, machine, since: sinceOf(s, u.id) })));
   const fresh = startingIn(s).filter((x) => !x.helper && !busy.some((b) => b.task === x.task && b.machine === x.machine))
     .map((x): Occupied => ({ task: x.task, state: "正在起", machine: x.machine, since: x.at }));

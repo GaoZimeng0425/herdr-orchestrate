@@ -3,6 +3,7 @@ import { cmdFix, cmdTell } from "./cmd-fix";
 import { cmdAccept, cmdMark, cmdResult } from "./cmd-result";
 import { cmdClean, cmdConfig, cmdInit, cmdMode, cmdPlan, cmdReady, cmdStage } from "./cmd-run";
 import { cmdDeliver, cmdSpawn } from "./cmd-spawn";
+import { cmdVerify } from "./cmd-verify";
 import { cmdWait } from "./cmd-wait";
 import { closeFinished } from "./close";
 import { Exit, repoRoot } from "./context";
@@ -46,6 +47,8 @@ const USAGE = `orch：编排模式的固定步骤
                                                 已合并 / 熔断 / 放弃 / 改判成要修 / 用户要重开熔断或放弃了的（attempts 清零），记进 units.tsv
                                                 （spawn、result、accept、mark、wait 之后，活干完的 worker 会自动关掉：评审、来帮忙的调研交了并读过，
                                                 其余的到任务 verified 或有了别的结局，或者已经换人接手；分支和 worktree 留着，屏幕还能 hc read）
+  orch verify <run>                             整体验证：任务都有结局以后，把评审通过的和当前主线合到分支 final 上，跑每个任务的 verify；
+                                                都过了再起评审，逐条核对计划里的整体验收标准。合不拢、没过的写明怎么办；再运行一次接着上次的做
   orch clean <run> [--dry-run]                  关掉剩下的 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
@@ -66,6 +69,7 @@ const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly sp
   wait: { run: cmdWait, spec: { pos: 1, opts: ["timeout"] } },
   accept: { run: cmdAccept, spec: { pos: 2, opts: ["reason"] } },
   mark: { run: cmdMark, spec: { pos: 3 } },
+  verify: { run: cmdVerify, spec: { pos: 1 } },
   clean: { run: cmdClean, spec: { pos: 1, bools: ["dry-run"] } },
 };
 
@@ -84,7 +88,7 @@ export function main(argv: readonly string[], env: Record<string, string | undef
 }
 
 /** 这些命令之后可能有 worker 的活干完了。命令本身报了错也要看：评审要修又在打转时退出码是 6，评审者一样干完了。 */
-const CLOSES = ["spawn", "result", "accept", "mark", "wait"];
+const CLOSES = ["spawn", "result", "accept", "mark", "wait", "verify"];
 
 /** 关不成不影响命令的结果，下一条命令会再试。spawn 的输出是给程序读的 JSON，不往里加话。 */
 function sweep(cmd: string, rest: readonly string[], ok: boolean): void {

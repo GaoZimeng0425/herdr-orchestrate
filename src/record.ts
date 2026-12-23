@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, relative } from "node:path";
 import { lastVerdict, ledgerLine, patchUnit, stateAfterReview, unitRow, type Conclusion, type LedgerRow, type UnitRow } from "./ledger";
 import { replaceFile, withLock } from "./lock";
+import { FINAL } from "./plan";
 import { writtenSince } from "./results";
 import { currentWorkers, loadState, saveState, storeDir, withTask, withWorker, type RunState, type Worker } from "./state";
 
@@ -161,6 +162,8 @@ export function acceptable(repo: string, run: string, task: string, readOnly: (r
   const open = code ? ["review", "fixing", "verified"] : ["running", "review", "fixing", "verified"];
   if (code && !last) throw new Error(`任务 ${task} 还没有评审结论，不能直接确认。先起评审，再运行 orch result ${run} ${task} reviewer`);
   if (!open.includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，没有在等确认`);
+  // 确认的得是现在这次核对：上一次的说的是别的代码，确认了也不算数，还会把正在核对的关掉
+  if (task === FINAL && s.final && (!currentWorkers(s.tasks[task]).at(-1)?.recorded || last?.head_sha !== s.final.sha)) throw new Error(`整体验证最近这次核对还没有结论，先运行 orch verify ${run} 看到哪一步了`);
   if (!code && !currentWorkers(s.tasks[task]).some((w) => w.recorded)) throw new Error(`任务 ${task} 还没有交结果，先运行 orch result ${run} ${task} ${row.role}`);
   return { row, last };
 }
@@ -194,6 +197,7 @@ export function markTask(repo: string, run: string, task: string, mark: Mark): v
   const dir = storeDir(repo, run);
   withLock(dir, () => {
     const { units, row } = trackedRow(repo, run, task);
+    if (task === FINAL && ["landed", "abandoned"].includes(mark) && loadState(repo, run).final) throw new Error(`${FINAL} 是整体验证，不能记成 ${mark}：不用它就不管它，它不影响别的任务`);
     if (mark === "landed" && row.state !== "verified") throw new Error(`任务 ${task} 现在是 ${row.state}，只有 verified 的能记成 landed`);
     if (mark === "fixing" && !["review", "verified"].includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，只有评审过的能改判成 fixing`);
     if (mark !== "landed" && row.state === "landed") throw new Error(`任务 ${task} 已经 landed，不能改成 ${mark}`);

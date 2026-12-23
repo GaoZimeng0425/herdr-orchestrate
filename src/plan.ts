@@ -22,8 +22,13 @@ export interface PlanGoal {
   readonly tasks: readonly string[];
 }
 
+/** 整体验证用的任务名，见 cmd-verify.ts。计划里的任务不能叫这个。 */
+export const FINAL = "final";
+
 export interface Plan {
   readonly goal: string;
+  /** 整体验证时，在合好的目录里先跑的命令（比如装依赖）；没有就是空 */
+  readonly setup: string;
   readonly acceptance: readonly PlanGoal[];
   readonly tasks: readonly PlanTask[];
   /** 会改文件的任务（角色不是 read_only）：文件互斥只管它们 */
@@ -32,7 +37,7 @@ export interface Plan {
 
 export type ParsedPlan = { readonly plan: Plan } | { readonly problems: readonly string[] };
 
-const TOP_KEYS = ["goal", "acceptance", "tasks"];
+const TOP_KEYS = ["goal", "setup", "acceptance", "tasks"];
 // 任务级的验收点不在这里：它们写在任务 brief 的 ACCEPTANCE 栏，起评审时 orch 从那里切出来逐条核对（见 brief.ts）
 const TASK_KEYS = ["id", "title", "role", "deps", "files", "verify"];
 const GOAL_KEYS = ["id", "text", "tasks"];
@@ -103,10 +108,12 @@ export function parsePlan(toml: string, roles: Readonly<Record<string, Pick<Role
   }
   const problems: string[] = [];
   const unknownTop = Object.keys(root).filter((k) => !TOP_KEYS.includes(k));
-  if (unknownTop.length > 0) problems.push(`多出了不认识的键：${unknownTop.join("、")}（只能有 goal、[[acceptance]]、[[tasks]]）`);
+  if (unknownTop.length > 0) problems.push(`多出了不认识的键：${unknownTop.join("、")}（只能有 goal、setup、[[acceptance]]、[[tasks]]）`);
 
   const goal = text(root.goal);
   if (!goal) problems.push("goal：写一句话的完成条件，要能数，比如「5 个任务全部 verified，按 stack 交付」");
+
+  if (root.setup !== undefined && !text(root.setup)) problems.push("setup：要写成一条命令，不需要就不写");
 
   const rawTasks = Array.isArray(root.tasks) ? root.tasks : [];
   if (rawTasks.length === 0) problems.push("[[tasks]]：一个任务都没有");
@@ -187,7 +194,7 @@ export function parsePlan(toml: string, roles: Readonly<Record<string, Pick<Role
 
   if (problems.length > 0) return { problems };
   const writers = new Set(tasks.filter((t) => !roles[t.role]!.read_only).map((t) => t.id));
-  return { plan: { goal, acceptance: goals, tasks, writers } };
+  return { plan: { goal, setup: text(root.setup), acceptance: goals, tasks, writers } };
 }
 
 /** 路径键：不分大小写，去掉开头的 ./，反斜杠当斜杠，去掉结尾的 /。带通配符的只算第一个通配符前面的目录，它罩住下面的全部。 */

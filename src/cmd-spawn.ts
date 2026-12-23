@@ -13,12 +13,14 @@ import { buildMessage } from "./message";
 import { fill, paneTitle, tabTitle, terminalName } from "./naming";
 import { launchArgv, readiness, type TerminalInfo } from "./ready";
 import { recordSpawn } from "./record";
+import { FINAL } from "./plan";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { foreignResultPaths, resultName } from "./results";
 import { sendText } from "./send";
 import { snapshotAt } from "./snapshot";
 import { currentWorkers, loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
 import { json, run } from "./sys";
+import { finalDirTask, fixStreak } from "./whole";
 import { rename, tabAlive } from "./window";
 
 // 起 worker：过闸门、建 worktree、起终端、等就绪、发任务。
@@ -35,6 +37,8 @@ function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: s
   const repo = place.repo;
   if (runAt(place, ["test", "-e", dir]).code === 0) {
     if (runAt(place, ["git", "-C", dir, "rev-parse", "--git-dir"]).code !== 0) throw new Exit(1, `目录已存在但不是 git worktree：${dir}`);
+    // 评审的目录按提交检出：里面是别的提交，就是别的编排或上次留下的，照它评就评错了代码
+    if (mode === "detached" && runAt(place, ["git", "-C", dir, "rev-parse", "HEAD"]).out !== fullShaAt(place, need(sha, "--sha（评审要检出的 commit）"))) throw new Exit(1, `${dir} 已经存在，检出的不是要评的提交。确认没人在用，运行 git worktree remove ${dir} 再来起`);
     return {};
   }
   if (mode === "detached") {
@@ -158,14 +162,16 @@ export function cmdSpawn(args: Args): void {
   const { state: state0, prevTask, place } = p;
   // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
   const sameRole = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
-  const rounds = currentWorkers(prevTask).filter((w) => w.role === p.roleName).length;
+  const whole = p.task === FINAL && state0.final !== undefined;
+  const rounds = whole ? fixStreak(state0) : currentWorkers(prevTask).filter((w) => w.role === p.roleName).length;
+  if (whole && rounds >= p.cfg.defaults.max_review_rounds) throw new Exit(1, `整体验证连着 ${rounds} 次都说要修，到了 max_review_rounds，不再起评审。把剩下的条目告诉用户；用户说接着来，运行 orch mark ${p.runName} ${FINAL} failed，再 orch mark ${p.runName} ${FINAL} ready，重新数`);
   if (isReview(p.role) && rounds >= p.cfg.defaults.max_review_rounds) {
     throw new Exit(1, `任务 ${p.task} 已经评审了 ${rounds} 轮，到了 max_review_rounds，不再起评审。剩下的要修的条目由你逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户。裁定完，分支没有新提交的 orch accept，有的 orch mark 成 abandoned、由新任务接着改；一轮合格的结论都没有的，orch mark 成 failed`);
   }
   const title = p.opt.title?.[0] ?? prevTask?.title ?? need(undefined, "--title <任务短名>（第一次起这个任务时必填）");
   const attempt = sameRole + 1;
   const vars = { repo: basename(p.repo), task: p.task, run: p.runName, role: p.roleName };
-  const baseDir = resolve(place.repo, fill(p.cfg.defaults.worktree_dir, vars));
+  const baseDir = resolve(place.repo, fill(p.cfg.defaults.worktree_dir, whole ? { ...vars, task: finalDirTask(p.cfg, p.runName) } : vars));
   const dir = p.role.worktree === "none" ? place.repo
     : p.role.worktree === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
     : baseDir;
