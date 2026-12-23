@@ -155,14 +155,14 @@ export function cmdWait(args: Args): void {
   const freshOf = (xs: readonly Seen[]) => xs.filter((x) => x.kind === "news" && x.worker.told !== x.key);
   let handled: Handled = { done: [], why: new Map(), later: new Set() };
   for (let why = ""; ; ) {
-    const first = survey();
+    const seen = survey();
     const before = handled.done.length;
-    handled = advance(repo, runName, freshOf(first), start, handled);
+    handled = advance(repo, runName, freshOf(seen), start, handled);
     const started = handled.done.slice(before);
     // 马上打出来：后面等的时候出错了，这几句也不会丢
     if (started.length > 0) process.stdout.write(`已经自动起了评审：\n${started.map((x) => `  ${x}\n`).join("")}`);
-    // 起了评审，账本就变了，重新看一遍
-    const seen = started.length > 0 ? survey() : first;
+    // 起了评审，账本就变了；起的那会儿里可能又有人交了：从头再来一遍，新交的也照样处理
+    if (started.length > 0) continue;
     const fresh = freshOf(seen);
     const left = Math.ceil((deadline - Date.now()) / 1000);
     const busy = seen.some((x) => x.kind === "busy");

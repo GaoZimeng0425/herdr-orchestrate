@@ -53,6 +53,25 @@ test("finished work goes to review without the coordinator", () => {
   expect(reviewers()).toBe(1);
 });
 
+test("work handed in while another review is starting is reviewed as well", () => {
+  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  const task = (id: string) => `[[tasks]]\nid = "${id}"\ntitle = "t"\nrole = "implementer"\ndeps = []\nfiles = ["${id}/"]\nverify = "true"\n`;
+  rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A")}${task("B")}`);
+  rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
+  rig.orch("plan", "r");
+  for (const id of ["A", "B"]) rig.orch("spawn", "r", id, "implementer", "--brief", BRIEF, "--title", "t");
+  handIn(commit());
+  const other = `${rig.root}/repo-B`;
+  rig.sh(["sh", "-c", "echo y > b.txt && git add -A && git commit -q -m b"], other);
+  const b = rig.sh(["git", "rev-parse", "HEAD"], other).out.trim();
+  // A 的评审者正在起的时候，B 交了结果
+  hc(`if [ "$1" = run ]; then printf '{"task":"B","role":"implementer","outcome":"succeeded","head_sha":"${b}"}' > '${rig.repo}/.orch/r/results/B-implementer-1.json'; fi`);
+  const r = wait();
+  expect(r.out).not.toContain("要处理：");
+  expect(reviewers()).toBe(2);
+  expect(rig.unit("B")?.state).toBe("review");
+});
+
 test("the fix is the coordinator's call, the review after it is not", () => {
   setup("bypass");
   const first = commit();
