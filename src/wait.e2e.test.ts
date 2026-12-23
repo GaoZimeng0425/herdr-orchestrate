@@ -249,6 +249,8 @@ test("a verified task whose worker was given more to do is still watched", () =>
   rig.orch("result", "r", "A", "implementer");
   review(sha);
   rig.put(".orch/r/results/A-reviewer-1.json", JSON.stringify({ task: "A", role: "reviewer", outcome: "succeeded", verdict: "unit-test-verified", head_sha: sha, findings: [], coverage: [{ n: 1, status: "pass", evidence: "看过" }] }));
+  // 它还没停下，所以没被关掉
+  rig.stub("hc", `if [ "$1" = get ]; then echo '{"state":"live","status":{"state":"working"}}'; exit 0; fi\n${rig.liveHc()}`);
   rig.orch("result", "r", "A", "reviewer");
   expect(rig.unit("A")?.state).toBe("verified");
   rig.orch("tell", "r", "A", "implementer", "--text", "rebase 到主线");

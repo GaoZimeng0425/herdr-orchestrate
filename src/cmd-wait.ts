@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { Args } from "./args";
-import { Exit, need, repoRoot, unitsText } from "./context";
+import { reviewJob, startReview } from "./auto-review";
+import { closeFinished } from "./close";
+import { Exit, loadConfig, need, repoRoot, unitsText } from "./context";
 import { unitRow } from "./ledger";
 import { readiness, type TerminalInfo } from "./ready";
 import { resultName, writtenSince } from "./results";
@@ -15,6 +17,8 @@ const DEFAULT_SECONDS = 580;
 const LAP_SECONDS = 60;
 /** 刚起、刚发的，hc 的状态可能还没跟上；还没送达的，可能另一个 orch spawn 正在等它就绪。 */
 const SETTLE_MS = { sent: 15_000, unsent: 120_000 };
+/** 起一个评审最多要一分半，还要留出发任务的时间；这一次等得太久了就不起，下一次 orch wait 再起，免得做到一半被 Bash 工具的时限打断。 */
+const LAST_START_MS = 420_000;
 const CLOSED = ["verified", "landed", "failed", "abandoned"];
 
 /** news 要处理；asking 停下来问了、在等答复；busy 在干活 */
@@ -85,7 +89,7 @@ function look(run_: string, dir: string, task: string, w: Worker): readonly Seen
 /** 每个角色最近起的那个。已经有结局的任务，只看还欠着结果的（比如 verified 以后又让它 rebase）。 */
 function scan(s: RunState, units: string, dir: string): readonly Seen[] {
   return Object.entries(s.tasks)
-    .flatMap(([id, t]) => latestOf(currentWorkers(t)).filter((w) => w.owes !== undefined || !CLOSED.includes(unitRow(units, id)?.state ?? "")).flatMap((w) => look(s.run, dir, id, w)));
+    .flatMap(([id, t]) => latestOf(currentWorkers(t)).filter((w) => !w.closed).filter((w) => w.owes !== undefined || !CLOSED.includes(unitRow(units, id)?.state ?? "")).flatMap((w) => look(s.run, dir, id, w)));
 }
 
 interface HcWait { readonly reason?: string }
@@ -109,6 +113,35 @@ function tellAll(repo: string, runName: string, xs: readonly Seen[], key: (x: Se
   }, now));
 }
 
+interface Handled {
+  /** 已经自动做了的 */
+  readonly done: readonly string[];
+  /** 没自动做的，为什么。按 Seen 的记号找 */
+  readonly why: ReadonlyMap<string, string>;
+  /** 这一次来不及做，留给下一次 orch wait 的 */
+  readonly later: ReadonlySet<string>;
+}
+
+const idOf = (x: Seen): string => `${x.worker.address} ${x.key}`;
+
+/** 新交的结果里，下一步固定是起评审的直接起。每份只试一次，起不成就交给协调者。 */
+function advance(repo: string, runName: string, fresh: readonly Seen[], began: number, sofar: Handled): Handled {
+  return fresh.filter((x) => x.key.startsWith("result:") && !sofar.why.has(idOf(x)) && !sofar.later.has(idOf(x))).reduce((h: Handled, x): Handled => {
+    const because = (why: string): Handled => ({ ...h, why: new Map([...h.why, [idOf(x), why]]) });
+    try {
+      // 每次都重新读：上一个刚起来，账本已经变了
+      const s = loadState(repo, runName);
+      const job = reviewJob(loadConfig(repo), s, unitsText(repo, runName), x.task, x.worker);
+      if (job === undefined || typeof job === "string") return because(job ?? "");
+      if (Date.now() - began > LAST_START_MS) return { ...h, later: new Set([...h.later, idOf(x)]) };
+      const r = startReview(s, job);
+      return r.started ? { ...h, done: [...h.done, r.line] } : because(r.line);
+    } catch (e) {
+      return because(e instanceof Error ? e.message : String(e));
+    }
+  }, sofar);
+}
+
 export function cmdWait(args: Args): void {
   const runName = need(args.pos[0], "run");
   const seconds = Number(args.opt.timeout?.[0] ?? DEFAULT_SECONDS);
@@ -116,20 +149,33 @@ export function cmdWait(args: Args): void {
   const repo = repoRoot();
   const dir = storeDir(repo, runName);
   if (!loadState(repo, runName).tracked) throw new Exit(1, `编排 ${runName} 的账本是升级前建的，orch 没记谁欠结果。照旧运行 hc wait --children any --timeout 590`);
-  const deadline = Date.now() + seconds * 1000;
+  const start = Date.now();
+  const deadline = start + seconds * 1000;
+  const survey = () => scan(loadState(repo, runName), unitsText(repo, runName), dir);
+  const freshOf = (xs: readonly Seen[]) => xs.filter((x) => x.kind === "news" && x.worker.told !== x.key);
+  let handled: Handled = { done: [], why: new Map(), later: new Set() };
   for (let why = ""; ; ) {
-    const seen = scan(loadState(repo, runName), unitsText(repo, runName), dir);
-    const fresh = seen.filter((x) => x.kind === "news" && x.worker.told !== x.key);
+    const seen = survey();
+    const before = handled.done.length;
+    handled = advance(repo, runName, freshOf(seen), start, handled);
+    const started = handled.done.slice(before);
+    // 马上打出来：后面等的时候出错了，这几句也不会丢
+    if (started.length > 0) process.stdout.write(`已经自动起了评审：\n${started.map((x) => `  ${x}\n`).join("")}`);
+    // 起了评审，账本就变了；起的那会儿里可能又有人交了：从头再来一遍，新交的也照样处理
+    if (started.length > 0) continue;
+    const fresh = freshOf(seen);
     const left = Math.ceil((deadline - Date.now()) / 1000);
     const busy = seen.some((x) => x.kind === "busy");
     // 又在干活了：之前说的那件事过去了，再出就是新的一次
     const over = seen.filter((x) => x.kind === "busy" && x.worker.told !== undefined && !x.worker.told.startsWith("result:"));
     if (over.length > 0) tellAll(repo, runName, over, () => undefined);
     if (fresh.length > 0 || why === "message" || left <= 0 || !busy) {
-      if (fresh.length > 0) tellAll(repo, runName, fresh, (x) => x.key);
-      process.stdout.write(report(seen, fresh, why === "message", busy));
+      if (fresh.length > 0) tellAll(repo, runName, fresh.filter((x) => !handled.later.has(idOf(x))), (x) => x.key);
+      process.stdout.write(report(seen, fresh, why === "message", busy, handled));
       return;
     }
+    // 上次看还在收尾的，这会儿多半停下了
+    closeFinished(repo, runName);
     const began = Date.now();
     const soon = seen.flatMap((x) => (x.recheck === undefined ? [] : [Math.ceil(x.recheck / 1000)]));
     why = hcWait(Math.min(left, LAP_SECONDS, ...soon));
@@ -138,8 +184,13 @@ export function cmdWait(args: Args): void {
   }
 }
 
-function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean, busy: boolean): string {
-  const part = (title: string, xs: readonly Seen[]) => (xs.length > 0 ? [`${title}：`, ...xs.map((x) => `  ${x.line}`)] : []);
+function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean, busy: boolean, handled: Handled): string {
+  const told = (x: Seen): string => {
+    if (handled.later.has(idOf(x))) return `${x.task} 的 ${x.worker.role}（${x.worker.address}）做完了，这次来不及起评审：再运行一次 orch wait，它会接着起`;
+    const why = handled.why.get(idOf(x));
+    return why ? `${x.line}（没有自动起评审：${why}）` : x.line;
+  };
+  const part = (title: string, xs: readonly Seen[]) => (xs.length > 0 ? [`${title}：`, ...xs.map((x) => `  ${told(x)}`)] : []);
   const inline = (title: string, xs: readonly Seen[]) => (xs.length > 0 ? [`${title}：${xs.map((x) => x.line).join("、")}`] : []);
   return [
     ...part("要处理", fresh),

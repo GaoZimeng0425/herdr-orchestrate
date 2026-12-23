@@ -76,7 +76,7 @@ export function cmdInit(args: Args): void {
   const exclude = `${must(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])}/info/exclude`;
   const excludeText = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
   if (!excludeText.split("\n").includes(".orch/")) appendFileSync(exclude, (excludeText.endsWith("\n") || !excludeText ? "" : "\n") + ".orch/\n");
-  ensureFile(`${dir}/standing.md`, "1. worker 只提交到自己的分支，不 push、不合并、不删 worktree；落地由协调者负责。\n2. 只改 brief 的 SCOPE 允许的路径。\n");
+  ensureFile(`${dir}/standing.md`, "1. worker 只提交到自己的分支，不 push、不删 worktree，除非 brief 写明要先合并哪几个提交，否则不合并；落地由协调者负责。\n2. 只改 brief 的 SCOPE 允许的路径。\n");
   ensureFile(`${dir}/units.tsv`, `${UNITS_HEADER}\n`);
   ensureFile(`${dir}/ledger.tsv`, `${LEDGER_HEADER}\n`);
   ensureFile(`${dir}/gates.md`, "# 待拍板\n");
@@ -132,7 +132,7 @@ export function cmdPlan(args: Args): void {
   process.stdout.write([
     `计划通过：${plan.tasks.length} 个任务，${plan.acceptance.length} 条整体验收标准都有任务认领。${added.length > 0 ? `往 units.tsv 追加了 ${added.map((t) => t.id).join("、")}。` : "units.tsv 里都有了。"}`,
     ...(overlaps.length > 0 ? [
-      "这些任务没有依赖关系、又改同一批文件，会一前一后跑。orch ready 会排好，不用改计划；确认要让它们同时改，在后起的那个上带 --allow-overlap：",
+      "这些任务没有依赖关系、又改同一批文件，会一前一后跑，后起的接在先做完的代码上。orch ready 会排好，不用改计划；确认要让它们同时改，在后起的那个上带 --allow-overlap：",
       ...overlaps.map((o) => `  ${o.a} 和 ${o.b}：${o.paths.join("、")}`),
     ] : []),
     "下一步：补全 standing.md，然后 orch ready 看现在能起哪些。",

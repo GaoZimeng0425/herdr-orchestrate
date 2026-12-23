@@ -73,7 +73,7 @@ function fixText(task: string, dir: string, w: Worker, sources: readonly Source[
     ...(items.length > 0 ? [`## 要修的\n\n${items.map((x, i) => `${i + 1}. ${x}`).join("\n")}`] : []),
     ...(note ? [`## 协调者补充（和上面不一致的，以这里为准）\n\n${note}`] : []),
     `## 怎么验\n\n${verify ? `${verify}\n\n` : ""}每一条都要有跑过的命令和输出，写进结果文件的 evidence。`,
-    `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新结果文件 ${dir}/results/${resultName(task, w.role, w.attempt)}，再运行 hc send ${reply} "${task} done: <一句话结论>"。`,
+    `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新结果文件 ${dir}/results/${resultName(task, w.role, w.attempt)}，${w.quiet ? "写好就停下，成功了不用发消息" : `再运行 hc send ${reply} "${task} done: <一句话结论>"`}。`,
     standingPart(dir),
   ].join("\n\n") + "\n";
 }
@@ -158,7 +158,7 @@ export function cmdTell(args: Args): void {
   if (!w) throw new Exit(1, `任务 ${task} 没有 ${role} worker`);
   // 没确认送达的可能收到了，能跟它说话；说通了就证明它在，不用再补发任务
   if (!w.delivered && !w.unsure) throw new Exit(1, `${w.address} 的任务还没送达，先 orch deliver ${runName} ${task} ${role}`);
-  checkAlive(w, "orch tell", "按 failure.md 处理");
+  checkAlive(w, "orch tell", w.closed ? `它的活干完了，orch 已经把它关了。还有要做的，写一份 brief 起一个新的，接着用原来的分支和目录：orch spawn ${runName} ${task} ${role} --brief <新 brief>` : "按 failure.md 处理");
 
   const file = notePath === undefined ? undefined : writeNumbered(dir, task, "note", `${readFileSync(notePath, "utf8").trim()}\n\n${standingPart(dir)}\n`);
   const body = [line, file ? `见 ${whereIs(file, viaOf(cfg, w))}` : ""].filter(Boolean).join("。");

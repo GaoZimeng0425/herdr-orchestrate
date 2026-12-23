@@ -8,6 +8,10 @@ export interface MessageParts {
   readonly standing: string;
   /** 按评审校验的角色：任务 brief 的验收点，按编号附给 worker 逐条交代 */
   readonly acceptance?: readonly string[];
+  /** 评审：这个任务自己的改动从哪个提交到哪个提交 */
+  readonly range?: { readonly base: string; readonly sha: string; /** 合进来的别的任务的代码 */ readonly apart?: readonly { readonly name: string; readonly sha: string }[] };
+  /** 成功了不用发消息，见 state.ts 的 Worker.quiet */
+  readonly quiet?: boolean;
   /** worker 在另一台时，协调者机器在那台的 hc 名字；结果文件和追加文件都在协调者机器上。 */
   readonly reportVia?: string;
 }
@@ -20,6 +24,15 @@ function remoteNote(via: string): string {
   ].join("\n");
 }
 
+function rangeNote(r: NonNullable<MessageParts["range"]>): string {
+  const before = `${r.base.slice(0, 12)} 和它之前的是别的任务的代码，不在这次评审里。`;
+  if (!r.apart?.length) return `## 评审范围\n这个任务的改动：\`git diff ${r.base} ${r.sha}\`。${before}`;
+  // 直接 diff 会把合进来的也算上；按提交看，合并提交只看它怎么解决冲突
+  return `## 评审范围\n这个任务的改动：\`git log -p --diff-merges=remerge ${r.base}..${r.sha} ${r.apart.map((x) => `^${x.sha}`).join(" ")}\`。${before}合进来的 ${r.apart.map((x) => `${x.name}（${x.sha.slice(0, 12)}）`).join("、")} 也是别的任务的代码，只看合并时怎么取舍的。`;
+}
+
+const QUIET_NOTE = "成功了不用发消息：提交好、写好结果文件就停下，orch 会看到并起评审。之后发给你的修复和指令也一样。失败、有问题要问的，照守则发那一行。";
+
 export function buildMessage(p: MessageParts): string {
   const skills = p.skills.length > 0 ? p.skills.map((s) => `- ${s}`).join("\n") : "（无）";
   return [
@@ -29,7 +42,8 @@ export function buildMessage(p: MessageParts): string {
     ...(p.acceptance
       ? [`## ACCEPTANCE（任务 brief 的验收点，逐条交代，一条不能漏）\n${p.acceptance.map((a, i) => `${i + 1}. ${a}`).join("\n")}\n\n结果文件的 coverage 按上面的编号逐条对应（写法见守则）。orch result 读结果时会核对，缺一条、多一条，结果都读不出来。`]
       : []),
-    [`## REPORT\n任务 id：${p.task}（回报消息以它开头）\n结果文件：${p.reportPath}\n协调者地址：${p.coordinator}`, ...(p.reportVia ? [remoteNote(p.reportVia)] : [])].join("\n"),
+    ...(p.range ? [rangeNote(p.range)] : []),
+    [`## REPORT\n任务 id：${p.task}（回报消息以它开头）\n结果文件：${p.reportPath}\n协调者地址：${p.coordinator}`, ...(p.quiet ? [QUIET_NOTE] : []), ...(p.reportVia ? [remoteNote(p.reportVia)] : [])].join("\n"),
     `## STANDING（常驻指令）\n${p.standing.trim()}`,
   ].join("\n\n");
 }
