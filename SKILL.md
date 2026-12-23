@@ -76,9 +76,9 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 - `units.tsv` 里每个任务都到终态（landed / verified / failed / abandoned），每个起过的终端都有交代。
 - 清理 minor：全部任务 verified 后，`followups.md` 里有条目，就按任务分组派 implementer 一次修完（任务分支还在的在原分支上修，已合并的基于主线新开一个任务），每组只评一次。修不修：`standing.md` 写了「minor 必修」就必修；否则 plan 问用户，auto、bypass 自己判断值不值得，修与不修都列进汇报。
-- 在真实产物上核对完成条件（跑一遍测试、看分支），不靠 worker 的自述。
+- **整体验证**：minor 清理完以后（先验再清理的，代码变了还得重验），在自己的终端里运行 `orch verify <run>`（Bash 工具的 `timeout` 给 600000）。它把评审通过的提交和当前主线合到一起，跑每个任务的 `verify`，都过了再起一个评审者逐条核对整体验收标准；接着照常 `orch wait`、`orch result <run> final reviewer`。合不拢、没过、要修的，照它的提示加一个修复任务，验过以后再运行一次。细节见 `<R>/references/landing.md`「整体验证」。
 - 清理：`orch clean <run>`。它关掉还开着的 worker、删掉干净的 worktree；有未提交改动的会列出来并退出码 1，这些拿去问用户。
-- 向用户汇报：完成条件和计数、每个任务的结论与证据、放弃了什么及原因、待拍板事项、账本路径。
+- 向用户汇报：完成条件和计数、整体验证的结论（没做或没过的照实说）、每个任务的结论与证据、放弃了什么及原因、待拍板事项、账本路径。
 
 ## 按需读取
 

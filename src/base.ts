@@ -27,16 +27,21 @@ export function predecessors(plan: Plan, units: readonly Unit[], id: string): re
 }
 
 /** 接的是评审通过的那个提交，不是分支现在的样子：分支上可能又有了没评过的提交。 */
+export const reviewed = (place: Place, units: readonly Unit[], ledger: string): readonly Part[] => units.filter((u) => u.state === "verified").map((u): Part => {
+  const row = lastVerdict(ledger, u.id);
+  return { name: u.id, sha: row && ["pass", "accepted"].includes(row.conclusion) && row.head_sha ? fullShaAt(place, row.head_sha) : undefined };
+});
+
+export const mainLine = (place: Place): Part => ({ name: "主线", sha: fullShaAt(place, "HEAD") });
+
+/** 一个任务要接上的。 */
 export function partsFor(place: Place, plan: Plan, units: readonly Unit[], ledger: string, id: string): readonly Part[] {
   const before = predecessors(plan, units, id);
-  const verified = before.filter((u) => u.state === "verified").map((u): Part => {
-    const row = lastVerdict(ledger, u.id);
-    return { name: u.id, sha: row && ["pass", "accepted"].includes(row.conclusion) && row.head_sha ? fullShaAt(place, row.head_sha) : undefined };
-  });
-  return before.some((u) => u.state === "landed") ? [{ name: "主线", sha: fullShaAt(place, "HEAD") }, ...verified] : verified;
+  const verified = reviewed(place, before, ledger);
+  return before.some((u) => u.state === "landed") ? [mainLine(place), ...verified] : verified;
 }
 
-const isAncestor = (place: Place, a: string, b: string): boolean => runAt(place, ["git", "-C", place.repo, "merge-base", "--is-ancestor", a, b]).code === 0;
+export const isAncestor = (place: Place, a: string, b: string): boolean => runAt(place, ["git", "-C", place.repo, "merge-base", "--is-ancestor", a, b]).code === 0;
 
 /** 明写了 --base 时，它没带上的那些。 */
 export const missingFrom = (place: Place, parts: readonly Part[], base: string): readonly Part[] => parts.filter((p) => !p.sha || !isAncestor(place, p.sha, base));
@@ -49,12 +54,25 @@ export function reviewBase(place: Place, recorded: string, sha: string): string 
   return main && isAncestor(place, recorded, main) ? main : recorded;
 }
 
+/** 合不拢时说什么：给任务建分支和整体验证，下一步不一样。 */
+export interface Advice {
+  readonly lost: (names: readonly string[]) => string;
+  /** all 是要合的全部，at 是合到哪个时出的事，why 是冲突的文件或 git 的报错 */
+  readonly conflict: (all: readonly Required<Part>[], at: Required<Part>, why: string) => string;
+}
+
+const forTask = (place: Place): Advice => ({
+  lost: (names) => `要接在 ${names.join("、")} 后面，但${place.machine ? ` ${place.machine} 的` : "这个"}仓库里找不到它评审通过的提交。先把那个分支取到${place.machine ? "那台" : "本机"}，或者用 --base <提交> 写明从哪开始`,
+  conflict: ([first, ...rest], at, why) => [
+    `要接在 ${[first!, ...rest].map((x) => x.name).join("、")} 后面，合到 ${at.name} 时${why}。没有起 worker。`,
+    `让 worker 来合：带 --base ${first!.sha.slice(0, 12)} 再起一次，brief 里写明先合并 ${rest.map((x) => `${x.name}（${x.sha.slice(0, 12)}）`).join("、")}、怎么取舍`,
+  ].join("\n"),
+});
+
 /** 去掉已经包含在别的里面的，剩下的才要合。 */
-function tips(place: Place, parts: readonly Part[]): readonly Required<Part>[] {
+function tips(place: Place, parts: readonly Part[], say: Advice): readonly Required<Part>[] {
   const lost = parts.filter((p) => !p.sha).map((p) => p.name);
-  if (lost.length > 0) {
-    throw new Exit(1, `要接在 ${lost.join("、")} 后面，但${place.machine ? ` ${place.machine} 的` : "这个"}仓库里找不到它评审通过的提交。先把那个分支取到${place.machine ? "那台" : "本机"}，或者用 --base <提交> 写明从哪开始`);
-  }
+  if (lost.length > 0) throw new Exit(1, say.lost(lost));
   const known = (parts as readonly Required<Part>[]).filter((p, i, all) => all.findIndex((q) => q.sha === p.sha) === i);
   return known.filter((p) => !known.some((q) => q !== p && isAncestor(place, p.sha, q.sha)));
 }
@@ -65,19 +83,15 @@ export function dropBranch(place: Place, dir: string, branch: string): void {
   runAt(place, ["git", "-C", place.repo, "branch", "-D", branch]);
 }
 
-/** 在前面任务的代码上建任务分支。要接的不止一个就先合起来；合不拢的撤干净再报，不留半截。 */
-export function branchFrom(place: Place, dir: string, branch: string, parts: readonly Part[]): void {
-  const [first, ...rest] = tips(place, parts);
+/** 在要接的代码上建分支。要接的不止一个就先合起来；合不拢的撤干净再报，不留半截。 */
+export function branchFrom(place: Place, dir: string, branch: string, parts: readonly Part[], say: Advice = forTask(place)): void {
+  const [first, ...rest] = tips(place, parts, say);
   mustAt(place, ["git", "-C", place.repo, "worktree", "add", dir, "-b", branch, ...(first ? [first.sha] : [])]);
   for (const p of rest) {
     const merged = runAt(place, ["git", "-C", dir, "merge", "--no-ff", "--no-edit", "-m", `接上 ${p.name}`, p.sha]);
     if (merged.code === 0) continue;
     const files = runAt(place, ["git", "-C", dir, "diff", "--name-only", "--diff-filter=U"]).out.split("\n").filter(Boolean);
     dropBranch(place, dir, branch);
-    const all = [first!, ...rest];
-    throw new Exit(1, [
-      `要接在 ${all.map((x) => x.name).join("、")} 后面，合到 ${p.name} 时${files.length > 0 ? `冲突了：${files.join("、")}` : `失败了：${merged.err || merged.out}`}。没有起 worker。`,
-      `让 worker 来合：带 --base ${first!.sha.slice(0, 12)} 再起一次，brief 里写明先合并 ${rest.map((x) => `${x.name}（${x.sha.slice(0, 12)}）`).join("、")}、怎么取舍`,
-    ].join("\n"));
+    throw new Exit(1, say.conflict([first!, ...rest], p, files.length > 0 ? `冲突了：${files.join("、")}` : `失败了：${merged.err || merged.out}`));
   }
 }

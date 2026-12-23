@@ -11,6 +11,7 @@ import { resultName } from "./results";
 import { checkAlive, sendText, standingPart, viaOf, whereIs, writeNumbered } from "./send";
 import { currentWorkers, latestOf, loadState, owing, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
 import { judgeReview, type Review } from "./verdict";
+import { finalFixHint } from "./whole";
 
 // 发修复：把评审要修的条目写成文件，发给原来的实现者。发之前过一遍闸门：名额和文件、打没打转、它修过几轮。
 
@@ -84,6 +85,8 @@ export function cmdFix(args: Args): void {
   const cfg = loadConfig(repo);
   const s = loadState(repo, runName);
   if (!s.tracked) throw new Exit(1, `编排 ${runName} 的账本是升级前建的，照旧手工发：把要修的写成 briefs/${task}-fix<n>.md，再 hc send <实现者地址> "${task} 修复: <一句话>。见 <文件的绝对路径>"`);
+  const whole = finalFixHint(s, task);
+  if (whole) throw new Exit(1, `整体验证没有自己的实现者，不能 orch fix。${whole}`);
   const dir = storeDir(repo, runName);
   const row = unitRow(unitsText(repo, runName), task);
   if (row?.state !== "fixing") throw new Exit(1, row ? `任务 ${task} 现在是 ${row.state}，不是 fixing。评审回来了先运行 orch result；验过的又要改，先运行 orch mark ${runName} ${task} fixing` : `units.tsv 里没有任务 ${task}`);

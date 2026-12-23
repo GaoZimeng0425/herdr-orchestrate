@@ -29,6 +29,17 @@ export interface ReviewJob {
   readonly verify: string;
 }
 
+/** 唯一的那个按评审校验的角色；没有或不止一个就返回几个。 */
+export function onlyReviewer(cfg: Config): string | number {
+  const names = Object.entries(cfg.roles).filter(([, r]) => r.result === "review").map(([name]) => name);
+  return names.length === 1 ? names[0]! : names.length;
+}
+
+/**
+ * 用单独的进程跑一条 orch 命令。起 worker 占的位置跟着进程走，没起成也会自己让出来。
+ */
+export const orchChild = (repo: string, ...args: string[]) => run([process.execPath, `${SKILL_DIR}/bin/orch`, ...args], repo);
+
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const list = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
 
@@ -47,8 +58,8 @@ export function reviewJob(cfg: Config, s: RunState, units: string, task: string,
   if (!["running", "fixing"].includes(row.state ?? "")) return `任务已经是 ${row.state}。它又提交了东西的话，对最新的提交重新起评审`;
   if (/^\s*STOP:/.test(readFileSync(`${dir}/standing.md`, "utf8"))) return "standing.md 顶上写着 STOP";
   if (list(result.questions).length > 0) return "它留了问题在 questions 里";
-  const reviewers = Object.entries(cfg.roles).filter(([, r]) => r.result === "review").map(([name]) => name);
-  if (reviewers.length !== 1) return `配置里有 ${reviewers.length} 个 result = "review" 的角色，不知道该起哪个`;
+  const reviewer = onlyReviewer(cfg);
+  if (typeof reviewer === "number") return `配置里有 ${reviewer} 个 result = "review" 的角色，不知道该起哪个`;
   const branch = (w.mode === "branch" ? row.branch : text(result.branch)) || "";
   if (!branch || !text(result.head_sha)) return "结果里没写 head_sha，或者不知道分支是哪个";
   const place = placeFor(cfg, s.repo, HOME, w.machine);
@@ -56,7 +67,7 @@ export function reviewJob(cfg: Config, s: RunState, units: string, task: string,
   if (head === undefined) return `找不到分支 ${branch}`;
   if (fullShaAt(place, text(result.head_sha)) !== head) return `它报的 head_sha 是 ${text(result.head_sha).slice(0, 12)}，${branch} 最新的是 ${head.slice(0, 12)}`;
   if (head === w.base) return "分支上没有新提交";
-  const past = currentWorkers(s.tasks[task]).filter((x) => x.role === reviewers[0]);
+  const past = currentWorkers(s.tasks[task]).filter((x) => x.role === reviewer);
   if (past.some((x) => x.sha === head)) return `${head.slice(0, 12)} 已经评过，之后没有新提交`;
   // 换人接手的 brief 要写全验收点；漏了的话，漏掉的那几条就再也没人查
   const taskBrief = resolve(dir, row.brief ?? "");
@@ -68,8 +79,8 @@ export function reviewJob(cfg: Config, s: RunState, units: string, task: string,
     if (left.code !== 0 || left.out !== "") return `${w.worktree} 里有没提交的改动，或者读不了`;
   }
   return {
-    task, from: w, role: reviewers[0]!, sha: head, branch, taskBrief, deviations: list(result.deviations).length, title: row.title ?? "",
-    attempt: (s.tasks[task]?.workers.filter((x) => x.role === reviewers[0]).length ?? 0) + 1,
+    task, from: w, role: reviewer, sha: head, branch, taskBrief, deviations: list(result.deviations).length, title: row.title ?? "",
+    attempt: (s.tasks[task]?.workers.filter((x) => x.role === reviewer).length ?? 0) + 1,
     verify: loadPlan(s.repo, s.run).tasks.find((t) => t.id === task)?.verify ?? "",
   };
 }
@@ -102,7 +113,6 @@ function briefText(s: RunState, job: ReviewJob): string {
 
 /**
  * 起评审，再把实现者的结果记成读过。先起后记：起不来的话那份结果还算没读，协调者照样会看到它，不会丢。
- * 走单独的进程：起 worker 占的位置跟着进程走，没起成也会自己让出来。
  */
 export function startReview(s: RunState, job: ReviewJob): { readonly started: boolean; readonly line: string } {
   const dir = storeDir(s.repo, s.run);
@@ -110,7 +120,7 @@ export function startReview(s: RunState, job: ReviewJob): { readonly started: bo
   const own = `${dir}/briefs/${job.task}-review-${job.attempt}.md`;
   const brief = existsSync(own) ? own : `${dir}/briefs/${job.task}-review-${job.attempt}-auto.md`;
   if (brief !== own) writeFileSync(brief, briefText(s, job));
-  const orch = (...args: string[]) => run([process.execPath, `${SKILL_DIR}/bin/orch`, ...args], s.repo);
+  const orch = (...args: string[]) => orchChild(s.repo, ...args);
   const spawned = orch("spawn", s.run, job.task, job.role, "--sha", job.sha, "--task-brief", job.taskBrief, "--brief", brief, ...(job.from.machine ? ["--on", job.from.machine] : []));
   // 退出码不是 0 也可能已经起来了，只是任务没送到（卡在对话框、没确认送达）：账本里有它就算起了，orch wait 会接着报怎么补发
   const up = spawned.code === 0 || (loadState(s.repo, s.run).tasks[job.task]?.workers.some((x) => x.role === job.role && x.attempt === job.attempt) ?? false);

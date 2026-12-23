@@ -57,7 +57,7 @@ export function makeRig() {
   put(".orch.toml", "[implementer]\nskills = []\n[reviewer]\nskills = []\n[explorer]\nskills = []\n");
 
   return {
-    root, repo, env, sh, stub, put,
+    root, repo, env, sh, stub, put, orchPath: ORCH,
     orch: (...args: string[]) => sh([ORCH, ...args]),
     orchAsync: (...args: string[]) => Bun.spawn([ORCH, ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" }).exited,
     hcCalls: () => read(hcLog),

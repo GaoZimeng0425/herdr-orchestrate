@@ -7,10 +7,11 @@ import { LEDGER_HEADER } from "./ledger";
 import { replaceFile, withLock } from "./lock";
 import { landingFor, parseRunMode, pickRunMode } from "./mode";
 import { coordinatorTitle, tabTitle } from "./naming";
-import { BUSY_STATES, DONE_STATES, UNITS_HEADER, overlapsIn, parsePlan, parseUnits, readinessOf, unitsLine } from "./plan";
+import { BUSY_STATES, DONE_STATES, FINAL, UNITS_HEADER, overlapsIn, parsePlan, parseUnits, readinessOf, unitsLine } from "./plan";
 import { checkMachine, mustAt, placeFor, runAt } from "./remote";
 import { loadState, saveState, storeDir, updateState, type RunState } from "./state";
 import { json, must, run } from "./sys";
+import { finalDirTask, foreignIn, strayTasks, verifyingIn, wholeOf, wholeVerified } from "./whole";
 import { findHome, rename, showStage, type LsSpace } from "./window";
 
 // 整个编排的命令：配置、建账本、换级别、读计划、看进度、改 tab 名、收尾。
@@ -87,7 +88,7 @@ export function cmdInit(args: Args): void {
   // 拿着锁重新读：别的命令可能刚改过它
   const saved = withLock(dir, () => {
     const now = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : undefined;
-    const next: RunState = { ...(now?.starting ? { starting: now.starting } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
+    const next: RunState = { ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
     saveState(next);
     return next;
   });
@@ -116,13 +117,17 @@ export function cmdPlan(args: Args): void {
   const dir = storeDir(repo, runName);
   const path = `${dir}/plan.toml`;
   if (!existsSync(path)) throw new Exit(1, `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），再运行 orch plan ${runName}`);
-  const parsed = parsePlan(readFileSync(path, "utf8"), loadConfig(repo).roles);
+  const cfg = loadConfig(repo);
+  const parsed = parsePlan(readFileSync(path, "utf8"), cfg.roles);
   if ("problems" in parsed) throw new Exit(1, planProblems(path, parsed.problems, "改完再运行一次"));
   const plan = parsed.plan;
   const unitsPath = `${dir}/units.tsv`;
   const added = withLock(dir, () => {
     const before = existsSync(unitsPath) ? readFileSync(unitsPath, "utf8") : "";
     const have = new Set(parseUnits(before).map((u) => u.id));
+    // 不分大小写：macOS 上 Final 和 final 是同一个分支、同一个目录。早就登记了的不拦
+    const taken = plan.tasks.filter((t) => [FINAL, finalDirTask(cfg, runName).toLowerCase()].includes(t.id.toLowerCase()) && (!have.has(t.id) || loadState(repo, runName).final));
+    if (taken.length > 0) throw new Exit(1, planProblems(path, taken.map((t) => `任务 ${t.id}：这个名字留给整体验证用（orch verify），换一个 id`), "改完再运行一次"));
     const fresh = plan.tasks.filter((t) => !have.has(t.id));
     if (fresh.length > 0) replaceFile(unitsPath, (before === "" ? `${UNITS_HEADER}\n` : before.endsWith("\n") ? before : `${before}\n`) + `${fresh.map(unitsLine).join("\n")}\n`);
     return fresh;
@@ -157,7 +162,10 @@ export function cmdReady(args: Args): void {
   const load = places.length === 1
     ? `在跑 ${places[0]!.count} 个，上限 ${places[0]!.limit}${full ? "，已经满了，等有任务到 verified 再起" : ""}。`
     : `在跑：${places.map((p) => `${p.name} ${p.count}/${p.limit}${p.full ? "（满了）" : ""}`).join("、")}。`;
-  const toDecide = s.tracked ? units.filter((u) => deciding(s, u.id, u.state)).map((u) => u.id) : [];
+  const deciders = s.tracked ? units.filter((u) => deciding(s, u.id, u.state)).map((u) => u.id) : [];
+  // 整体验证不占名额，单独说
+  const toDecide = deciders.filter((id) => !(id === FINAL && s.final));
+  const finalWaits = toDecide.length < deciders.length;
   const can: string[] = [];
   const waits: string[] = [];
   const outside: string[] = [];
@@ -168,11 +176,20 @@ export function cmdReady(args: Args): void {
     else if (r.state === "ready") can.push(`  ${u.id}`);
     else waits.push(`  ${u.id}  ${r.why}`);
   }
-  const counts = [...Map.groupBy(units, (u) => u.state)].map(([state, us]) => `${state} ${us.length}`);
+  const mine = units.filter((u) => !(u.id === FINAL && s.final));
+  const { unlisted } = strayTasks(cfg, plan, units);
+  const ended = unlisted.length === 0 && mine.every((u) => [...DONE_STATES, "failed", "abandoned"].includes(u.state)) && mine.some((u) => plan.writers.has(u.id) && DONE_STATES.includes(u.state));
+  const ledger = s.tracked ? readFileSync(`${storeDir(repo, runName)}/ledger.tsv`, "utf8") : "";
+  const whole = s.tracked && s.planned && ended && !wholeVerified(placeFor(cfg, repo, HOME, undefined), s, plan, units, ledger);
+  const counts = [...Map.groupBy(mine, (u) => u.state)].map(([state, us]) => `${state} ${us.length}`);
   process.stdout.write([
-    `共 ${units.length} 个任务：${counts.join("、")}。`,
+    `共 ${mine.length} 个任务：${counts.join("、")}。`,
     load,
     ...(toDecide.length > 0 ? [`等确认的先处理，它们占着名额：${toDecide.join("、")}。`] : []),
+    ...(finalWaits ? ["整体验证的评审等你确认。"] : []),
+    ...(unlisted.length > 0 ? [`计划里新加的还没登记，先运行 orch plan ${runName}：${unlisted.join("、")}`] : []),
+    ...(s.tracked && s.planned && s.final && ended && !whole ? ["整体验证通过了。", ...wholeOf(placeFor(cfg, repo, HOME, undefined), plan, units, ledger).notes.map((n) => `  注意：${n}`)] : []),
+    ...(whole ? [`任务都有结局了：运行 orch verify ${runName}，合到一起再验一次。`] : []),
     ...(can.length > 0 ? [`现在可以起${full ? "（等腾出名额）" : ""}：`, ...can] : ["现在没有可以起的。"]),
     ...(waits.length > 0 ? ["等着：", ...waits] : []),
     ...(outside.length > 0 ? [`不在计划里，不查依赖和文件：${outside.join("、")}`] : []),
@@ -195,17 +212,23 @@ export function cmdClean(args: Args): void {
   const repo = repoRoot();
   const s = loadState(repo, runName);
   const dry = bool.has("dry-run");
+  if (!dry && verifyingIn(s)) throw new Exit(1, `orch verify 还在跑（进程 ${verifyingIn(s)}），等它跑完再清理`);
   const workers = Object.values(s.tasks).flatMap((t) => t.workers);
   if (!dry) workers.forEach((w) => { run(["hc", "kill", w.address]); run(["hc", "rm", w.address]); });
   const cfg = loadConfig(repo);
-  const machines = [...new Set(workers.map((w) => w.machine))];
+  // 整体验证合出来的目录也收掉，分支留着
+  const extra = s.final ? [{ machine: undefined, mode: "branch", worktree: s.final.worktree }] : [];
+  const places = [...workers, ...extra];
+  // 验证命令自己留下的东西不用问用户
+  const isFinal = (d: string) => d === s.final?.worktree;
+  const machines = [...new Set(places.map((w) => w.machine))];
   const perMachine = machines.map((machine) => {
     const place = placeFor(cfg, repo, HOME, machine);
-    const dirs = [...new Set(workers.filter((w) => w.machine === machine && w.mode !== "none").map((w) => w.worktree))]
+    const dirs = [...new Set(places.filter((w) => w.machine === machine && w.mode !== "none").map((w) => w.worktree))]
       .filter((d) => runAt(place, ["test", "-e", d]).code === 0);
-    const dirty = dirs.map((d) => ({ machine: machine ?? null, dir: d, changes: runAt(place, ["git", "-C", d, "status", "--porcelain"]).out })).filter((x) => x.changes);
+    const dirty = dirs.map((d) => ({ machine: machine ?? null, dir: d, changes: isFinal(d) ? foreignIn(place, s.final!).join("\n") : runAt(place, ["git", "-C", d, "status", "--porcelain"]).out })).filter((x) => x.changes);
     const removable = dirs.filter((d) => !dirty.some((x) => x.dir === d));
-    if (!dry) { removable.forEach((d) => mustAt(place, ["git", "-C", place.repo, "worktree", "remove", d])); runAt(place, ["git", "-C", place.repo, "worktree", "prune"]); }
+    if (!dry) { removable.forEach((d) => mustAt(place, ["git", "-C", place.repo, "worktree", "remove", ...(isFinal(d) ? ["--force"] : []), d])); runAt(place, ["git", "-C", place.repo, "worktree", "prune"]); }
     return { removed: removable.map((d) => (machine ? `${machine}:${d}` : d)), dirty };
   });
   const dirty = perMachine.flatMap((x) => x.dirty);

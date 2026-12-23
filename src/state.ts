@@ -80,6 +80,24 @@ export function currentWorkers(t: TaskState | undefined): readonly Worker[] {
   return (t?.workers ?? []).filter((w) => w.attempt > (t?.reopened?.[w.role] ?? 0));
 }
 
+/** 整体验证：所有做完的任务合到一起的那个分支，和在它上面跑过的命令，见 cmd-verify.ts。 */
+export interface FinalState {
+  /** 合了哪些提交、setup 是什么；一样就不用重新合 */
+  readonly inputs: readonly string[];
+  /** 合出来的提交；空的是还没合成 */
+  readonly sha: string;
+  /** 正在合。合到一半被打断就会留着它：里面只有 orch 的半成品，可以直接撤掉 */
+  readonly merging?: boolean;
+  /** 哪个任务的分支里都没有的主线提交，修复任务要先合进来 */
+  readonly main?: string;
+  readonly branch: string;
+  readonly worktree: string;
+  /** 在这个目录里跑过、通过了的命令。没跑完的、没过的不记，下次接着跑 */
+  readonly passed: readonly string[];
+  /** 上一条命令跑完时目录的样子：命令自己留下的不算别人改的 */
+  readonly left?: Snapshot & { /** 没提交的内容的指纹：同一个文件又被人改了，清单看不出来 */ readonly content: string };
+}
+
 export interface RunState {
   readonly run: string;
   readonly repo: string;
@@ -93,6 +111,9 @@ export interface RunState {
   readonly tracked?: boolean;
   /** 过了闸门、还没记成在跑的 */
   readonly starting?: readonly Start[];
+  readonly final?: FinalState;
+  /** 正在跑的 orch verify。进程不在了就作废 */
+  readonly verifying?: { readonly pid: number; /** 进程的启动时间：进程号会被别的程序捡去用 */ readonly started: string };
   readonly tasks: Readonly<Record<string, TaskState>>;
 }
 

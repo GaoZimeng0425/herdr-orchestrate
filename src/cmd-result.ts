@@ -12,6 +12,7 @@ import { reviewProblems } from "./review";
 import { diffSnapshots, snapshotAt } from "./snapshot";
 import { loadState, storeDir, updateState, withWorker, type RunState, type Snapshot, type Worker } from "./state";
 import { judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
+import { finalFixHint } from "./whole";
 import { showStage } from "./window";
 
 // 收结果：核对、判结论、记账，以及协调者自己的确认和改判。
@@ -74,9 +75,11 @@ export function cmdResult(args: Args): void {
       printReview(review, runName, task, found, w?.acceptance ?? [], s.tracked ?? false, recorded?.conclusion);
       printRecorded(recorded, runName, task);
       // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法，不提示 orch fix
-      const loop = review.judgement === "fix" ? fixLoopProblem(cfg, s, task, roleName, review, dir) : undefined;
+      const whole = finalFixHint(s, task);
+      const loop = review.judgement === "fix" && !whole ? fixLoopProblem(cfg, s, task, roleName, review, dir) : undefined;
       if (loop) throw new Exit(6, loop);
-      if (recorded?.state === "fixing" && recorded.conclusion === "fix") {
+      if (recorded?.state === "fixing" && recorded.conclusion === "fix" && whole) process.stdout.write(`下一步：${whole}\n`);
+      else if (recorded?.state === "fixing" && recorded.conclusion === "fix") {
         const conflicts = fixingConflicts(repo, runName, cfg, task);
         process.stdout.write([...conflicts, `下一步：${conflicts.length > 0 ? "等到了再" : ""}运行 orch fix ${runName} ${task}，它把上面要修的写成文件发给原来的实现者；要补充、或哪条不用修，写进一个文件用 --note 带上`].join("\n") + "\n");
       }
