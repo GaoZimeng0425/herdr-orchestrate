@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Args } from "./args";
+import { mainLine } from "./base";
 import { resolveRole, resolveSkills, type Config } from "./config";
 import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, unitsText } from "./context";
 import { deciding, limitOf, occupied, startingIn, withStarting } from "./gate";
@@ -88,7 +89,9 @@ export function cmdInit(args: Args): void {
   // 拿着锁重新读：别的命令可能刚改过它
   const saved = withLock(dir, () => {
     const now = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : undefined;
-    const next: RunState = { ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
+    // 只在建账本时记：再运行 init 时主线可能已经有这轮的代码了。旧账本不补，补了也是错的
+    const start = now ? now.start : mainLine(placeFor(cfg, repo, HOME, undefined)).sha;
+    const next: RunState = { ...(start ? { start } : {}), ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
     saveState(next);
     return next;
   });

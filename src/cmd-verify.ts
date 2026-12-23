@@ -158,12 +158,13 @@ function lostLines(j: Job, lost: readonly Unit[], sha: string): readonly string[
 }
 
 /** 给评审者的 brief：验收点就是计划里的整体验收标准。 */
-function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: readonly string[], notes: readonly string[]): string {
+function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: readonly string[], notes: readonly string[], start: string | undefined): string {
   return [
     `GOAL        核对整个编排做出来的东西：${j.plan.goal.replace(/\s+/g, " ")}`,
     "SCOPE       只读，不改任何文件",
     `CONTEXT     提交 ${final.sha} 是当前主线加上所有做完的任务合起来的。各任务已经单独评过，不用重评；这次看合在一起以后，下面每条标准成不成立，以及任务之间接得对不对`,
     `            全部改动：git diff ${mustAt(j.place, ["git", "-C", j.place.repo, "rev-parse", "HEAD"])} ${final.sha}（已经合进主线的不在里面）`,
+    ...(start ? [`            这轮编排从 ${start} 开始，已经合进主线的也要看：git diff ${start} ${final.sha}。这之后进来的，有问题照常定级；${start.slice(0, 12)} 里就有的才算「原来就有」`] : []),
     ...doneTasks(j.plan, j.units).map((t) => `            做完的：${t.id}「${t.title}」`),
     ...lost.map((l) => `            没做成的：${l}。靠它才成立的标准照实判 fail`),
     ...notes.map((n) => `            ${n}`),
@@ -237,7 +238,7 @@ function verify(read: () => Job): void {
   const brief = `${j.dir}/briefs/${FINAL}-${(s.tasks[FINAL]?.workers.length ?? 0) + 1}.md`;
   // plan 级别用户可能改过 brief：说的还是这个提交、这些标准，就用改过的
   const written = existsSync(brief) ? readFileSync(brief, "utf8") : "";
-  if (!written.includes(final.sha) || !same(acceptanceItems(written), acceptanceItems(finalBrief(j, final, cmds, lost, notes)))) writeFileSync(brief, finalBrief(j, final, cmds, lost, notes));
+  if (!written.includes(final.sha) || !same(acceptanceItems(written), acceptanceItems(finalBrief(j, final, cmds, lost, notes, s.start)))) writeFileSync(brief, finalBrief(j, final, cmds, lost, notes, s.start));
   const role = onlyReviewer(j.cfg);
   const spawn = ["spawn", j.run, FINAL, typeof role === "string" ? role : "<评审角色>", "--sha", final.sha, "--task-brief", brief, "--brief", brief, "--title", "整体验证"];
   // 在别的终端里跑的（命令太久，放到了 hc 后台），评审者会跟着那个终端一起结束，不在那里起

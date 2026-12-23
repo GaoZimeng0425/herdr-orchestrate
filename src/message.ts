@@ -9,7 +9,7 @@ export interface MessageParts {
   /** 按评审校验的角色：任务 brief 的验收点，按编号附给 worker 逐条交代 */
   readonly acceptance?: readonly string[];
   /** 评审：这个任务自己的改动从哪个提交到哪个提交 */
-  readonly range?: { readonly base: string; readonly sha: string; /** 合进来的别的任务的代码 */ readonly apart?: readonly { readonly name: string; readonly sha: string }[] };
+  readonly range?: { readonly base: string; readonly sha: string; /** 合进来的别的任务的代码 */ readonly apart?: readonly { readonly name: string; readonly sha: string }[]; /** 这轮编排开始时主线的提交；旧账本没有 */ readonly start?: string };
   /** 成功了不用发消息，见 state.ts 的 Worker.quiet */
   readonly quiet?: boolean;
   /** worker 在另一台时，协调者机器在那台的 hc 名字；结果文件和追加文件都在协调者机器上。 */
@@ -26,9 +26,16 @@ function remoteNote(via: string): string {
 
 function rangeNote(r: NonNullable<MessageParts["range"]>): string {
   const before = `${r.base.slice(0, 12)} 和它之前的是别的任务的代码，不在这次评审里。`;
-  if (!r.apart?.length) return `## 评审范围\n这个任务的改动：\`git diff ${r.base} ${r.sha}\`。${before}`;
+  if (!r.apart?.length) return `## 评审范围\n这个任务的改动：\`git diff ${r.base} ${r.sha}\`。${before}${originNote(r)}`;
   // 直接 diff 会把合进来的也算上；按提交看，合并提交只看它怎么解决冲突
-  return `## 评审范围\n这个任务的改动：\`git log -p --diff-merges=remerge ${r.base}..${r.sha} ${r.apart.map((x) => `^${x.sha}`).join(" ")}\`。${before}合进来的 ${r.apart.map((x) => `${x.name}（${x.sha.slice(0, 12)}）`).join("、")} 也是别的任务的代码，只看合并时怎么取舍的。`;
+  return `## 评审范围\n这个任务的改动：\`git log -p --diff-merges=remerge ${r.base}..${r.sha} ${r.apart.map((x) => `^${x.sha}`).join(" ")}\`。${before}合进来的 ${r.apart.map((x) => `${x.name}（${x.sha.slice(0, 12)}）`).join("、")} 也是别的任务的代码，只看合并时怎么取舍的。${originNote(r)}`;
+}
+
+/** 起点只说明问题不是这个任务的；是早就有的，还是这轮前面的任务带来的，要拿整轮的起点来分。 */
+function originNote(r: NonNullable<MessageParts["range"]>): string {
+  if (!r.start) return "";
+  const upto = [r.base, ...(r.apart ?? []).map((x) => x.sha)].join(" ");
+  return `\n不在这个任务改动里的问题，看它是哪个提交带来的：\`git log --oneline ${upto} ^${r.start}\` 列出来的（可能一个都没有），是这轮编排开始以后进来的，算「前面任务带来的」；不在里面的才是「原来就有」。`;
 }
 
 const QUIET_NOTE = "成功了不用发消息：提交好、写好结果文件就停下，orch 会看到并起评审。之后发给你的修复和指令也一样。失败、有问题要问的，照守则发那一行。";

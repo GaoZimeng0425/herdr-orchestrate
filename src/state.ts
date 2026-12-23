@@ -103,6 +103,8 @@ export interface RunState {
   readonly repo: string;
   readonly space: string;
   readonly coordinator: string;
+  /** 这轮编排开始时主线的提交：在它里面就有的问题才是「原来就有」，之后的是这轮带来的。旧账本没有这一项 */
+  readonly start?: string;
   /** 旧账本没有这一项 */
   readonly mode?: RunMode;
   /** false：orch init 之后还没 orch plan，不起 worker；true：计划校验过了。旧账本没有这一项，不要求计划 */

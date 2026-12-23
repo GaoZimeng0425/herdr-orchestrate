@@ -538,3 +538,17 @@ test("an old ledger is refused, and final is not a name for a task", () => {
   rig.editRun(({ tracked: _, ...s }) => s);
   expect(verify().err).toContain("升级前");
 });
+
+test("the reviewer of the whole is also shown what has already been merged", () => {
+  setup();
+  const start = rig.sh(["git", "rev-parse", "HEAD"]).out.trim();
+  plan(GOALS, task("A", "true"), task("B", "true"));
+  for (const id of ["A", "B"]) {
+    finish(id);
+    rig.sh(["git", "merge", "-q", "--no-edit", `orch/r/${id}`]);
+    expect(rig.orch("mark", "r", id, "landed").code).toBe(0);
+  }
+  expect(verify().err).toBe("");
+  expect(reviewers()).toBe(1);
+  expect(rig.hcCalls()).toContain(`git diff ${start} ${finalSha()}`);
+});

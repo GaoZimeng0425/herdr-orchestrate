@@ -253,7 +253,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <tr><td>没评成</td><td>评审者自己报了失败</td><td>不变</td><td>按失败原因决定重起还是先修环境</td></tr>
     <tr><td>结论作废</td><td>评完之后分支又有新提交</td><td>不变</td><td>对最新的提交重新评</td></tr>
   </table></div>
-  <p>严重度怎么分：<b>blocker</b> 是合进去就会出错、丢数据、门禁必红；<b>major</b> 是用户能感知的错误、验收点不过、改了行为却没测试；<b>minor</b> 不影响行为。改之前就有的问题也记成 minor，标上「原来就有」，不拦这次改动。</p>
+  <p>严重度怎么分：<b>blocker</b> 是合进去就会出错、丢数据、门禁必红；<b>major</b> 是用户能感知的错误、验收点不过、改了行为却没测试；<b>minor</b> 不影响行为。不是这个任务带来的问题也记成 minor，不拦这次改动：这轮开始前就有的标「原来就有」，只汇报；这轮前面的任务带来的标「前面任务带来的」，严重的另派任务修。</p>
 </section>
 
 <section id="modes">

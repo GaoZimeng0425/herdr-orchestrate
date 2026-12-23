@@ -77,8 +77,11 @@ function waitReady(s: RunState, task: string, w: Worker, briefPath: string): voi
   }
 }
 
-function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, via: string | undefined): void {
+function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, place: Place): void {
   waitReady(s, task, w, briefPath);
+  const via = place.via;
+  // 另一台的仓库里可能还没有这个提交：给了也查不了，就不给
+  const start = w.sha && s.start ? fullShaAt(place, s.start) : undefined;
   const message = buildMessage({
     task,
     reportVia: via,
@@ -86,7 +89,7 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
     skills,
     brief: readFileSync(briefPath, "utf8"),
     acceptance: w.acceptance,
-    range: w.sha && w.base ? { base: w.base, sha: w.sha, apart: w.apart } : undefined,
+    range: w.sha && w.base ? { base: w.base, sha: w.sha, apart: w.apart, start } : undefined,
     quiet: w.quiet,
     reportPath: `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`,
     coordinator: replyAddress(s.coordinator, via),
@@ -244,7 +247,7 @@ function launch(p: ReturnType<typeof prepare>, l: Launch): void {
   }
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
   rename("pane", adopt.pane, paneTitle(p.roleName, attempt));
-  deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place.via);
+  deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place);
   process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true, ...(made.missing ? { missingUpstream: made.missing.map((x) => x.name) } : {}) }) + "\n");
 }
 
@@ -255,6 +258,6 @@ export function cmdDeliver(args: Args): void {
   if (!w) throw new Exit(1, `任务 ${p.task} 没有 ${p.roleName} worker`);
   if (w.delivered) throw new Exit(1, `${w.address} 的任务已经送达过，不重发；要追加内容用 ${s.tracked ? "orch tell" : "hc send"}`);
   if (w.machine !== p.place.machine) throw new Exit(1, `${w.address} 在 ${w.machine ?? "本机"}，与 --on 不一致`);
-  deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place.via);
+  deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place);
   process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");
 }

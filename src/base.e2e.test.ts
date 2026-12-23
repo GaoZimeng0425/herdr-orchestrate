@@ -155,3 +155,44 @@ test("the reviewer is told which changes belong to the task", () => {
   review("B", b);
   expect(rig.hcCalls()).toContain(`git diff ${a} ${b}`);
 });
+
+const START = "git log --oneline";
+
+test("the reviewer can tell what this run brought in from what was there before it", () => {
+  const start = head(rig.repo);
+  const a = finish("A", "src/a/a.txt");
+  build("B");
+  const b = commit("B", "src/b/b.txt");
+  // 再运行一次 init 不改起点：主线这时可能已经往前走了
+  rig.sh(["git", "commit", "-q", "--allow-empty", "-m", "later"]);
+  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  const before = rig.hcCalls().length;
+  expect(review("B", b).err).toBe("");
+  const told = rig.hcCalls().slice(before);
+  const list = `git log --oneline ${a} ^${start}`;
+  expect(told).toContain(list);
+  expect(told).toContain(START);
+  // 给的命令真的只列出 A 的提交
+  expect(rig.sh([...list.split(" "), "--format=%H"]).out.trim()).toBe(a);
+});
+
+test("code merged in from another task counts as brought in by this run", () => {
+  const start = head(rig.repo);
+  const a = finish("A", "same.txt", "一");
+  const d = finish("D", "same.txt", "二");
+  expect(build("E", "--base", "orch/r/A").code).toBe(0);
+  rig.sh(["sh", "-c", `git merge -q ${d}; echo 三 > same.txt; git add -A; git commit -q -m merge`], dirOf("E"));
+  expect(review("E", head(dirOf("E"))).err).toBe("");
+  expect(rig.hcCalls()).toContain(`git log --oneline ${a} ${d} ^${start}`);
+});
+
+test("a run started before this was recorded is reviewed as before", () => {
+  rig.editRun(({ start: _, ...s }) => s);
+  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  const a = finish("A", "src/a/a.txt");
+  build("B");
+  const b = commit("B", "src/b/b.txt");
+  expect(review("B", b).err).toBe("");
+  expect(rig.hcCalls()).toContain(`git diff ${a} ${b}`);
+  expect(rig.hcCalls()).not.toContain(START);
+});
