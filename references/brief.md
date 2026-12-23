@@ -25,11 +25,13 @@ SKILLS、结果文件位置、协调者地址、standing.md 全文由 `orch spaw
 
 ## 评审 brief
 
-reviewer 由 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>` 起在一个 detached worktree 里，检出在被评审的 commit 上，改了也不影响原分支。
+reviewer 由 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>` 起在实现者的目录里：代码就是被评审的提交，依赖和编译缓存都在。所以 `--sha` 要是那个目录最新的提交，里面不能有没提交的改动，不然 `orch spawn` 会拒绝；评审期间也不能让实现者动手，`orch tell` 会拦。
 
 `--task-brief` 是起实现者用的那份 brief。orch 从它的 ACCEPTANCE 栏切出验收点，按编号附给 reviewer 逐条交代；评审 brief 里不用重抄。切不出验收点就起不了评审。
 
-`orch result` 读评审结果时逐条核对，缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出 1。照它打印的提示打回重评，不裁定。
+`orch result` 读评审结果时逐条核对，缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出 1，不裁定。照它打印的提示让原来的评审者补全；评错了提交的才重评。
+
+你用 `orch fix --note`、`orch tell` 定过的事（驳回了哪条、改了什么要求），orch 会附给之后的评审者，评审 brief 里不用再写。
 
 auto、bypass 级别下，实现者交了合格的结果，`orch wait` 自己写好评审 brief（`briefs/<task>-review-<n>-auto.md`：被评的提交、实现者的结果文件、验证命令，复审时还有上一轮的结果和两轮之间的 diff）并起评审。某一轮想让评审者额外看什么，事先写成 `briefs/<task>-review-<n>.md`（n 是第几次评审），它就用你写的。
 

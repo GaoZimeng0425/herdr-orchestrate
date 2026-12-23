@@ -2,7 +2,8 @@ import { fill } from "./naming";
 import { RUN_MODES, type RunMode } from "./mode";
 
 export type Landing = "stack" | "full";
-export type WorktreeMode = "branch" | "detached" | "none";
+/** task：直接用改这个任务的人（实现者、fixer）的目录，依赖和编译缓存都在；用不了时退回 detached */
+export type WorktreeMode = "branch" | "task" | "detached" | "none";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -23,6 +24,8 @@ export interface Defaults extends Dials {
   readonly max_attempts: number;
   /** 同一个任务最多评审几轮；到了就不再派修复，改成逐条裁定（见 references/failure.md 的修复循环） */
   readonly max_review_rounds: number;
+  /** 整体验证里一条命令最多跑几分钟，到点停掉 */
+  readonly verify_minutes: number;
   readonly landing: Landing;
   readonly worktree_dir: string;
   readonly branch: string;
@@ -61,7 +64,8 @@ export interface Config {
 
 type Table = Record<string, unknown>;
 
-const DEFAULT_KEYS = ["max_parallel", "max_attempts", "max_review_rounds", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
+const DEFAULT_VERIFY_MINUTES = 30;
+const DEFAULT_KEYS = ["max_parallel", "max_attempts", "max_review_rounds", "verify_minutes", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
 const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort", "read_only", "result"];
 const COORDINATOR_KEYS = ["skills", "optional_skills"];
 const MACHINE_KEYS = ["repo", "space", "coordinator", "max_parallel", "shell"];
@@ -134,6 +138,7 @@ function parseDefaults(t: Table): Defaults {
     max_parallel: int(t, "max_parallel", "defaults"),
     max_attempts: int(t, "max_attempts", "defaults"),
     max_review_rounds: int(t, "max_review_rounds", "defaults"),
+    verify_minutes: t.verify_minutes === undefined ? DEFAULT_VERIFY_MINUTES : int(t, "verify_minutes", "defaults"),
     landing: oneOf(t, "landing", "defaults", ["stack", "full"] as const),
     worktree_dir: str(t, "worktree_dir", "defaults"),
     branch: str(t, "branch", "defaults"),
@@ -150,7 +155,7 @@ function parseRole(t: Table, name: string): Role {
     skills: strList(t, "skills", name),
     optional_skills: strList(t, "optional_skills", name),
     command: t.command === undefined ? undefined : str(t, "command", name),
-    worktree: t.worktree === undefined ? "branch" : oneOf(t, "worktree", name, ["branch", "detached", "none"] as const),
+    worktree: t.worktree === undefined ? "branch" : oneOf(t, "worktree", name, ["branch", "task", "detached", "none"] as const),
     read_only: t.read_only === undefined ? false : bool(t, "read_only", name),
     result: t.result === undefined ? undefined : oneOf(t, "result", name, ["review"] as const),
     ...parseDials(t, name),

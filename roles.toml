@@ -12,7 +12,7 @@
 #   model            模型（不写就用 defaults.model）：Claude Code 的别名（opus / sonnet / haiku 等）或完整模型名
 #   effort           effort 档位（不写就用 defaults.effort）：low / medium / high / xhigh / max
 #                    只换一次派发不改这里：orch spawn --model <名> --effort <档>，只影响这一个 worker
-#   worktree         branch：在任务分支上建 worktree；detached：检出到 --sha 的独立 worktree；none：直接在仓库根目录
+#   worktree         branch：在任务分支上建 worktree；task：直接用实现者的目录（评审用，依赖和编译缓存都在）；detached：检出到 --sha 的独立 worktree；none：直接在仓库根目录
 #   read_only        true 时 orch 在起 worker 前记下它目录的样子，orch result 时比对，有改动就退出码 4。给不该改任何东西的角色用
 #   result           结果文件怎么校验（不写就不查）：review = 评审结果，起 worker 必须带 --sha 和 --task-brief，orch result 逐条核对验收点
 #
@@ -36,7 +36,8 @@
 max_parallel = 4                           # 同时在途的任务数（每台各算），满了 orch spawn 不起新的
 max_attempts = 3                           # 同一任务累计失败几次就熔断，orch spawn 不再重派
 max_review_rounds = 5                      # 同一任务最多评审几轮。到了 orch 不再起评审，由协调者逐条裁定剩下的条目（见 references/failure.md 的修复循环）
-landing = "stack"                          # auto 级别下的落地方式。stack：用户合并；full：评审通过后由协调者合并（需用户授权）。plan 固定 stack，bypass 固定 full。项目 .orch.toml 里只能写 stack
+verify_minutes = 30                        # 整体验证里一条命令最多跑几分钟，到点停掉、当没过。全量测试更久的，在项目 .orch.toml 里调大
+landing = "stack"                          # auto 级别下的落地方式。stack：用户合并；full：整体验证通过后由协调者一次合并（需用户授权）。plan 固定 stack，bypass 固定 full。项目 .orch.toml 里只能写 stack
 # mode = "auto"                            # 编排级别 plan / auto / bypass，见 references/modes.md。不写时协调者在定框时问用户。只能写在这里，项目 .orch.toml 里写会报错
 worktree_dir = "../{repo}-{task}"          # 占位符：{repo} {task} {run} {role}
 branch = "orch/{run}/{task}"
@@ -63,7 +64,7 @@ effort = "xhigh"
 rules = "reviewer"
 skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-behavior-not-implementation", "principle-prove-it-works"]
 # command = "opencode --standalone --auto"   # 待修：opencode 不会提交 hc send 粘贴进去的多行消息
-worktree = "detached"
+worktree = "task"                          # 直接在实现者的目录里评，不另外检出、不用重装依赖；那个目录用不了时（在另一台、已经删了）才单独检出
 read_only = true                           # 产出是结论，不该动代码；动了，orch result 会指出来
 model = "opus"                             # 最后一道关卡，漏掉的 blocker 没有别人兜
 result = "review"                         # 结果按评审校验：起它必须带 --sha 和 --task-brief，orch result 逐条核对验收点

@@ -9,7 +9,8 @@ import { unitRow } from "./ledger";
 import { coordinatorAddress as replyAddress } from "./machine";
 import { resultName } from "./results";
 import { checkAlive, sendText, standingPart, viaOf, whereIs, writeNumbered } from "./send";
-import { currentWorkers, latestOf, loadState, owing, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
+import { mustNotDisturb } from "./shared-dir";
+import { currentWorkers, latestOf, loadState, owing, storeDir, updateState, withDecision, withWorker, type RunState, type Worker } from "./state";
 import { judgeReview, type Review } from "./verdict";
 import { finalFixHint } from "./whole";
 
@@ -74,7 +75,7 @@ function fixText(task: string, dir: string, w: Worker, sources: readonly Source[
     ...(items.length > 0 ? [`## 要修的\n\n${items.map((x, i) => `${i + 1}. ${x}`).join("\n")}`] : []),
     ...(note ? [`## 协调者补充（和上面不一致的，以这里为准）\n\n${note}`] : []),
     `## 怎么验\n\n${verify ? `${verify}\n\n` : ""}每一条都要有跑过的命令和输出，写进结果文件的 evidence。`,
-    `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新结果文件 ${dir}/results/${resultName(task, w.role, w.attempt)}，${w.quiet ? "写好就停下，成功了不用发消息" : `再运行 hc send ${reply} "${task} done: <一句话结论>"`}。`,
+    `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新你的结果文件（你的 REPORT 段写的那个；${w.address} 的是 ${dir}/results/${resultName(task, w.role, w.attempt)}，换了人接手的不要写到它里面），${w.quiet ? "写好就停下，成功了不用发消息" : `再运行 hc send ${reply} "${task} done: <一句话结论>"`}。`,
     standingPart(dir),
   ].join("\n\n") + "\n";
 }
@@ -123,6 +124,8 @@ export function cmdFix(args: Args): void {
   const via = viaOf(cfg, w);
   const file = writeNumbered(dir, task, "fix", fixText(task, dir, w, sources, note, plan?.tasks.find((t) => t.id === task)?.verify ?? "", replyAddress(s.coordinator, via)));
   const name = file.slice(dir.length + 1);
+  // 发不发得出去都记：换人接手的照这份清单做，评审者也要知道
+  if (note) updateState(repo, runName, (now) => withDecision(now, task, { file }));
   const loop = sources.map((x) => fixLoopProblem(cfg, s, task, x.role, x.review, `${dir}/results`)).find(Boolean);
   if (loop) throw new Exit(6, `${loop}\n要修的清单写在 ${file}，没有发`);
   const rounds = before.filter((f) => f.of.length > 0).length;
@@ -163,6 +166,8 @@ export function cmdTell(args: Args): void {
   if (!w.delivered && !w.unsure) throw new Exit(1, `${w.address} 的任务还没送达，先 orch deliver ${runName} ${task} ${role}`);
   checkAlive(w, "orch tell", w.closed ? `它的活干完了，orch 已经把它关了。还有要做的，写一份 brief 起一个新的，接着用原来的分支和目录：orch spawn ${runName} ${task} ${role} --brief <新 brief>` : "按 failure.md 处理");
 
+  if (!(cfg.roles[role]?.read_only ?? false)) mustNotDisturb(s, task, w.worktree, w.machine);
+
   const file = notePath === undefined ? undefined : writeNumbered(dir, task, "note", `${readFileSync(notePath, "utf8").trim()}\n\n${standingPart(dir)}\n`);
   const body = [line, file ? `见 ${whereIs(file, viaOf(cfg, w))}` : ""].filter(Boolean).join("。");
   // 格式不对、让它重写的那份已经看过了，等的是改写以后的。没看过的照常提醒去读
@@ -170,9 +175,12 @@ export function cmdTell(args: Args): void {
   const seen = old !== undefined && w.told === `result:${old}` ? old : undefined;
   const sent = sendText(w.address, `${task} ${w.recorded?.blocked ? "答复" : "指令"}: ${body}`);
   if (sent.state === "refused") throw new Exit(3, `没有发出去：${sent.detail}`);
+  // 答复提问、给改代码的人的指令，后来的评审者也要知道；让只读的重写结果这类不用
+  const decides = w.recorded?.blocked === true || !(cfg.roles[role]?.read_only ?? false);
   updateState(repo, runName, (now) => {
     const latest = now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w;
-    return withWorker(now, task, { ...owing(latest), ...(sent.state === "sent" ? { delivered: true, unsure: undefined } : {}), ...(seen ? { ignored: seen } : {}) });
+    const next = withWorker(now, task, { ...owing(latest), ...(sent.state === "sent" ? { delivered: true, unsure: undefined } : {}), ...(seen ? { ignored: seen } : {}) });
+    return decides ? withDecision(next, task, file ? { file } : { text: line }) : next;
   });
   if (sent.state === "unsure") throw new Exit(3, `hc send 没有确认送达：${sent.detail}；先 hc read ${w.address} 看它收到没有，没收到再发`);
   process.stdout.write(`已发给 ${w.address}（${role}）${file ? `：${file}` : ""}\n`);

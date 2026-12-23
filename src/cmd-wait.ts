@@ -198,6 +198,6 @@ function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean,
     ...part("之前说过、还没处理", seen.filter((x) => x.kind === "news" && !fresh.includes(x))),
     ...inline("等你答复", seen.filter((x) => x.kind === "asking")),
     ...inline("还在干", seen.filter((x) => x.kind === "busy")),
-    ...(!busy ? ["没有在干活的 worker：处理完上面的，再用 orch ready 看能起哪些"] : fresh.length === 0 && !message ? ["到点了，没有新情况。比 brief 的 TIMEBOX 久的，hc read 看一眼；没事就再等"] : []),
+    ...(!busy ? ["没有在干活的 worker：处理完上面的，再用 orch ready 看哪些等你动手、能起哪些"] : fresh.length === 0 && !message ? ["到点了，没有新情况。比 brief 的 TIMEBOX 久的，hc read 看一眼；没事就再等"] : []),
   ].join("\n") + "\n";
 }

@@ -308,7 +308,8 @@ test("two runs in one repository do not share a directory", () => {
   verify();
   expect(whole("r2")).not.toBe(whole());
   expect(existsSync(whole())).toBe(true);
-  // 评审目录里是别的提交：不照它评
+  // 实现者的目录没了，要单独检出；那个位置上已经有别的提交：不照它评
+  rig.sh(["git", "worktree", "remove", "--force", `${rig.root}/repo-A`]);
   rig.sh(["git", "worktree", "add", "-q", "--detach", `${rig.root}/repo-A-reviewer-2`, "main"]);
   const sha = rig.sh(["git", "rev-parse", "orch/r/A"]).out.trim();
   const r = rig.orch("spawn", "r", "A", "reviewer", "--brief", BRIEF, "--sha", sha, "--task-brief", BRIEF);

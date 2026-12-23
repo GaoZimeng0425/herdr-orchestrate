@@ -16,7 +16,8 @@ import { recordSpawn } from "./record";
 import { FINAL } from "./plan";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { foreignResultPaths, resultName } from "./results";
-import { sendText } from "./send";
+import { sendText, whereIs } from "./send";
+import { mustNotDisturb, sharedDir } from "./shared-dir";
 import { snapshotAt } from "./snapshot";
 import { currentWorkers, loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
 import { json, run } from "./sys";
@@ -33,7 +34,7 @@ interface Made {
 }
 
 function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined, parts: () => ReturnType<typeof partsFor>): Made {
-  if (mode === "none") return {};
+  if (mode === "none" || mode === "task") return {};
   const repo = place.repo;
   if (runAt(place, ["test", "-e", dir]).code === 0) {
     if (runAt(place, ["git", "-C", dir, "rev-parse", "--git-dir"]).code !== 0) throw new Exit(1, `目录已存在但不是 git worktree：${dir}`);
@@ -90,6 +91,7 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
     brief: readFileSync(briefPath, "utf8"),
     acceptance: w.acceptance,
     range: w.sha && w.base ? { base: w.base, sha: w.sha, apart: w.apart, start } : undefined,
+    decisions: w.acceptance ? (s.tasks[task]?.decisions ?? []).map((d) => ("file" in d ? whereIs(d.file, via) : d.text)) : undefined,
     quiet: w.quiet,
     reportPath: `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`,
     coordinator: replyAddress(s.coordinator, via),
@@ -175,9 +177,12 @@ export function cmdSpawn(args: Args): void {
   const attempt = sameRole + 1;
   const vars = { repo: basename(p.repo), task: p.task, run: p.runName, role: p.roleName };
   const baseDir = resolve(place.repo, fill(p.cfg.defaults.worktree_dir, whole ? { ...vars, task: finalDirTask(p.cfg, p.runName) } : vars));
-  const dir = p.role.worktree === "none" ? place.repo
-    : p.role.worktree === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
-    : baseDir;
+  const shared = p.role.worktree === "task" && p.review ? sharedDir(place, state0, state0.tracked ? unitsText(p.repo, p.runName) : "", p.task, p.review.sha) : undefined;
+  const mode = p.role.worktree === "task" && !shared ? "detached" : p.role.worktree;
+  const dir = shared ?? (mode === "none" ? place.repo
+    : mode === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
+    : baseDir);
+  if (mode === "branch") mustNotDisturb(state0, p.task, dir, place.machine);
   // 按评审校验的角色记下被评提交的 tree，orch result 用它认出「修了又绕回原样」。提交本身 prepare 里已经查实了；
   // 放在建 worktree 之前：取不到就直接报错，不留下一个空 worktree
   const tree = p.review ? reviewedTree(place, p.review.sha) : undefined;
@@ -187,11 +192,11 @@ export function cmdSpawn(args: Args): void {
   });
   // 旧账本的状态和结论是手工记的，不照它接
   const branch = fill(p.cfg.defaults.branch, vars);
-  const made = makeWorktree(place, p.role.worktree, dir, branch, p.opt.base?.[0], p.opt.sha?.[0], () => (state0.tracked && state0.planned
+  const made = makeWorktree(place, mode, dir, branch, p.opt.base?.[0], p.opt.sha?.[0], () => (state0.tracked && state0.planned
     ? partsFor(place, loadPlan(p.repo, p.runName), loadUnits(p.repo, p.runName), readFileSync(`${storeDir(p.repo, p.runName)}/ledger.tsv`, "utf8"), p.task)
     : []));
   try {
-    launch(p, { title, attempt, dir, branch, tree, retry, fresh, made });
+    launch(p, { title, attempt, dir, mode, branch, tree, retry, fresh, made });
   } catch (e) {
     // 没起成、没记进账本的，刚建的分支也撤掉：留着的话，下次起就沿用它，前面的任务后来改了也接不上
     const recorded = loadState(p.repo, p.runName).tasks[p.task]?.workers.some((w) => w.role === p.roleName && w.attempt === attempt);
@@ -204,6 +209,7 @@ interface Launch {
   readonly title: string;
   readonly attempt: number;
   readonly dir: string;
+  readonly mode: Worker["mode"];
   readonly branch: string;
   readonly tree: string | undefined;
   readonly retry: boolean;
@@ -233,7 +239,7 @@ function launch(p: ReturnType<typeof prepare>, l: Launch): void {
     "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
   const adopt = adoptIds(launched.address);
   const tab = liveTab ?? adopt.tab;
-  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(base ? { base } : {}), ...(apart?.length ? { apart } : {}), ...(autoReviewed(state0, p.role) ? { quiet: true } : {}), ...(p.review ?? {}), brief: p.briefPath, ...(p.opt.skill ? { skills: p.opt.skill } : {}) };
+  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: l.mode, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(base ? { base } : {}), ...(apart?.length ? { apart } : {}), ...(autoReviewed(state0, p.role) ? { quiet: true } : {}), ...(p.review ?? {}), brief: p.briefPath, ...(p.opt.skill ? { skills: p.opt.skill } : {}) };
   try {
     recordSpawn(p.repo, p.runName, worker, {
       task: p.task, title, role: p.roleName, review: isReview(p.role), readOnly: p.role.read_only, brief: p.briefPath, retry, fresh,

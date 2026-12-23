@@ -5,12 +5,15 @@ import { branchFrom, dropBranch, isAncestor, type Advice, type Part } from "./ba
 import type { Config } from "./config";
 import { Exit, HOME, fullShaAt, loadConfig, loadPlan, loadUnits, need, repoRoot, unitsText } from "./context";
 import { lastVerdict } from "./ledger";
+import { TIMED_OUT } from "./limited";
 import { acceptanceItems } from "./brief";
 import { DONE_STATES, FINAL, parseUnits, type Plan, type Unit } from "./plan";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { contentAt, snapshotAt } from "./snapshot";
-import { loadState, storeDir, updateState, type FinalState, type RunState } from "./state";
-import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, mainApart, reviewOf, same, startOf, strayTasks, verifyingIn, wholeOf } from "./whole";
+import { readiness, type TerminalInfo } from "./ready";
+import { loadState, storeDir, updateState, type FinalState, type RunState, type Worker } from "./state";
+import { run } from "./sys";
+import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, landedWhole, mainApart, reviewOf, same, startOf, strayTasks, verifyingIn, wholeOf } from "./whole";
 
 // 整体验证：每个任务是在自己的分支上单独验过的，合在一起能不能用，要合起来再验一次。
 // 分两步：合好以后跑每个任务的 verify；都过了，起一个评审者逐条核对计划里的整体验收标准。
@@ -118,15 +121,21 @@ function assemble(j: Job, parts: readonly Part[], notes: readonly string[]): Fin
   return final;
 }
 
+const LIMITED = `${import.meta.dir}/limited.ts`;
+const tail = (log: string): readonly string[] => readFileSync(log, "utf8").trimEnd().split("\n").slice(-20).map((l) => `  ${l}`);
+
 /** 在合好的目录里跑一条命令，输出全写进日志。跑完马上记，中途被打断的下次接着跑。 */
-function check(j: Job, final: FinalState, cmd: string, log: string): boolean {
+function check(j: Job, final: FinalState, cmd: string, log: string): "passed" | "failed" | "late" {
   const fd = openSync(log, "w");
-  const p = Bun.spawnSync(["sh", "-c", cmd], { cwd: final.worktree, stdout: fd, stderr: fd, stdin: "ignore" });
+  const seconds = j.cfg.defaults.verify_minutes * 60;
+  const began = Date.now();
+  const p = Bun.spawnSync([process.execPath, LIMITED, String(seconds), cmd], { cwd: final.worktree, stdout: fd, stderr: fd, stdin: "ignore" });
   closeSync(fd);
+  const late = p.exitCode === TIMED_OUT && Date.now() - began >= seconds * 1000;
   const left = { ...snapshotAt(j.place, final.worktree), content: contentAt(final.worktree) };
   if (left.head !== final.sha) throw new Exit(1, `${cmd} 在 ${final.worktree} 里提交了东西，验的就不是合好的代码了。改掉这条命令再来`);
   updateState(j.repo, j.run, (now) => (now.final ? { ...now, final: { ...now.final, left, passed: p.exitCode === 0 ? [...now.final.passed, cmd] : now.final.passed } } : now));
-  return p.exitCode === 0;
+  return late ? "late" : p.exitCode === 0 ? "passed" : "failed";
 }
 
 function runChecks(j: Job, final: FinalState): readonly string[] {
@@ -136,12 +145,18 @@ function runChecks(j: Job, final: FinalState): readonly string[] {
     if (final.passed.includes(cmd)) return;
     const log = `${j.dir}/results/${FINAL}-check-${i + 1}.log`;
     process.stdout.write(`跑 ${cmd}\n`);
-    if (check(j, final, cmd, log)) return;
+    const end = check(j, final, cmd, log);
+    if (end === "passed") return;
+    if (end === "late") throw new Exit(1, [
+      `跑了 ${j.cfg.defaults.verify_minutes} 分钟还没完，已经停掉：${cmd}。前面过了的不会重跑`,
+      `完整输出 ${log}，最后几行：`, ...tail(log),
+      "先看是卡住了还是本来就这么久：卡住了的查原因；本来就久的，在项目 .orch.toml 的 [defaults] 里把 verify_minutes 调大，再运行一次",
+    ].join("\n"));
     const from = tasks.filter((t) => t.verify === cmd).map((t) => t.id);
     throw new Exit(1, [
       `合在一起以后没过：${cmd}（${from.length > 0 ? `${from.join("、")} 的 verify，单独在自己分支上是过的` : "计划里的 setup"}）`,
       `目录 ${final.worktree}，完整输出 ${log}，最后几行：`,
-      ...readFileSync(log, "utf8").trimEnd().split("\n").slice(-20).map((l) => `  ${l}`),
+      ...tail(log),
       from.length > 0 ? `先分清是环境（缺依赖、缺配置文件：写进计划的 setup），还是几个任务碰在一起出的错。是代码的错，${fixHint(final.main)}` : "多半是环境或 setup 写得不对，改好再运行一次 orch verify",
     ].join("\n"));
   });
@@ -175,6 +190,15 @@ function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: re
   ].join("\n") + "\n";
 }
 
+/** 这个评审者不会再给出结论了。查不到状态的不算：它可能还活着。 */
+function neverJudged(w: Worker): boolean {
+  if (w.recorded?.failed || w.recorded?.conclusion === "blocked") return true;
+  if (w.recorded && w.owes === undefined) return false;
+  if (w.closed) return true;
+  const got = run(["hc", "get", "--json", w.address]);
+  return got.code === 3 || (got.code === 0 && readiness(JSON.parse(got.out) as TerminalInfo) === "exited");
+}
+
 /** 这个提交、这些标准已经起过评审的，说现在到哪了；没起过返回空。 */
 function reviewSoFar(j: Job, s: RunState, sha: string): string | undefined {
   const units = parseUnits(unitsText(j.repo, j.run));
@@ -182,8 +206,8 @@ function reviewSoFar(j: Job, s: RunState, sha: string): string | undefined {
   const state = units.find((u) => u.id === FINAL)?.state;
   if (state === "failed") throw new Exit(1, `整体验证记成了 failed。要接着验，先运行 orch mark ${j.run} ${FINAL} ready`);
   const w = reviewOf(s, j.plan, sha);
-  // 没交结果就被关掉的，不会再交了，重起一个
-  if (!w || (w.closed && !w.recorded)) return undefined;
+  // 没评成的重起一个：没交结果就退出、被关掉的，验证被环境挡住的，自己报了失败的
+  if (!w || neverJudged(w)) return undefined;
   if (state === "fixing") throw new Exit(1, `上次核对整体验收标准说要修，之后代码和标准都没变。${fixHint(s.final?.main)}`);
   return `整体验收标准的评审已经起过（${w.address}）：没交的 orch wait ${j.run} 等它，交了的 orch result ${j.run} ${FINAL} ${w.role}`;
 }
@@ -218,6 +242,7 @@ function verify(read: () => Job): void {
   const before = read();
   const say = (...lines: string[]) => process.stdout.write(lines.map((l) => `${l}\n`).join(""));
   const gaveUp = checkEnded(before);
+  if (landedWhole(before.place, loadState(before.repo, before.run), before.plan, before.units, before.ledger)) return say("整体验证过的代码已经进了主线，做成的任务都在里面：整体验证通过，不用再验");
   const { parts, notes } = wholeOf(before.place, before.plan, before.units, before.ledger);
   const final = assemble(before, parts, notes);
   const lost = lostLines(before, gaveUp, final.sha);
@@ -242,7 +267,7 @@ function verify(read: () => Job): void {
   const role = onlyReviewer(j.cfg);
   const spawn = ["spawn", j.run, FINAL, typeof role === "string" ? role : "<评审角色>", "--sha", final.sha, "--task-brief", brief, "--brief", brief, "--title", "整体验证"];
   // 在别的终端里跑的（命令太久，放到了 hc 后台），评审者会跟着那个终端一起结束，不在那里起
-  if (process.env.HC_TERMINAL_ID !== s.coordinator) return say(`下一步：由协调者在自己的终端里再运行一次 orch verify ${j.run}，命令不会重跑，直接起评审核对 ${count} 条整体验收标准`);
+  if (process.env.HC_TERMINAL_ID !== s.coordinator) return say(`下一步：由协调者在自己的终端里再运行一次 orch verify ${j.run}，命令不会重跑，直接起评审核对 ${count} 条整体验收标准。你就是协调者、只是换了会话的，先运行 orch init ${j.run} 登记成现在这个终端`);
   if (s.mode === "plan" || typeof role === "number") return say(`下一步：核对 ${count} 条整体验收标准，brief 写在 ${brief}${s.mode === "plan" ? "，给用户看过再起（要改验收标准，改 plan.toml 再运行一次，别改 brief）" : ""}：orch ${spawn.join(" ")}`);
   const r = orchChild(j.repo, ...spawn);
   if (r.code !== 0) throw new Exit(r.code, `命令都过了，核对整体验收标准的评审没起好：${r.err || r.out}`);

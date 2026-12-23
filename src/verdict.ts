@@ -61,7 +61,7 @@ export function judgeReview(result: Record<string, unknown>): Review | string {
   if (result.outcome !== "succeeded") {
     if (result.outcome === "failed") return { judgement: "failed", why: "评审者自己报了失败，原因在结果文件里，按 failure.md 的重试表处理", fix: [], minor: [] };
     const n = Array.isArray(result.questions) ? result.questions.length : 0;
-    return { judgement: "blocked", why: `评审者停下来问了 ${n} 个问题，见结果文件的 questions；写 answer 文件回答后它接着评`, fix: [], minor: [] };
+    return { judgement: "blocked", why: `评审者停下来问了 ${n} 个问题，见结果文件的 questions；用 orch tell 回答后它接着评`, fix: [], minor: [] };
   }
   if (!DEPTHS.includes(result.verdict as (typeof DEPTHS)[number])) return `verdict 是 ${JSON.stringify(result.verdict)}，只能是 ${DEPTHS.join(" / ")}`;
   if (!Array.isArray(result.findings)) return `findings 是 ${JSON.stringify(result.findings)}，应该是列表`;

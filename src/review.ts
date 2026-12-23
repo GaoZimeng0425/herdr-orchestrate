@@ -22,7 +22,7 @@ const blocking = (findings: unknown) =>
   Array.isArray(findings) && findings.some((f) => isObj(f) && (f.severity === "blocker" || f.severity === "major"));
 
 /**
- * 评审结果合格返回空数组；否则每条是一个问题，写给协调者看，他照着打回重评。
+ * 评审结果合格返回空数组；否则每条是一个问题，写给协调者看，他照着让评审者补全，或者重评。
  * 只查交了结论的结果（outcome 是 succeeded）；blocked、failed 的结果没有可查的结论。
  */
 export function reviewProblems(result: unknown, want: ReviewCheck): string[] {
@@ -36,6 +36,9 @@ export function reviewProblems(result: unknown, want: ReviewCheck): string[] {
   ];
 }
 
+/** 写成字符串的行号也认：意思没有歧义，不值得打回。 */
+const lineNumber = (v: unknown): boolean => (typeof v === "number" && Number.isInteger(v) && v >= 0) || (typeof v === "string" && /^\d+$/.test(v));
+
 function findingProblems(findings: unknown): string[] {
   if (!Array.isArray(findings)) return ["findings 不是数组（没有发现就交空数组）"];
   return findings.flatMap((f: unknown, i: number) => {
@@ -43,12 +46,18 @@ function findingProblems(findings: unknown): string[] {
     if (!isObj(f)) return [`${at} 不是对象`];
     const p: string[] = [];
     if (!filled(f.file)) p.push(`${at} 缺 file`);
-    if (typeof f.line !== "number" || !Number.isInteger(f.line) || f.line < 0) p.push(`${at} 的 line 要是行号（整数；没有具体行写 0）`);
+    if (!lineNumber(f.line)) p.push(`${at} 的 line 要是行号（整数；没有具体行写 0）`);
     if (!listed(SEVERITIES, f.severity)) p.push(`${at} 的 severity 只能是 ${SEVERITIES.join(" / ")}，现在是 ${JSON.stringify(f.severity)}`);
     if (!filled(f.summary)) p.push(`${at} 缺 summary`);
     if (!filled(f.evidence)) p.push(`${at} 缺 evidence（能复现它的命令输出或路径；拿不出证据的不报）`);
     return p;
   });
+}
+
+/** 评的是别的提交：补字段没有用，只能重评。 */
+export function otherCommit(result: unknown, want: ReviewCheck): boolean {
+  const full = isObj(result) && filled(result.head_sha) ? want.fullSha(result.head_sha.trim()) : undefined;
+  return want.sha !== undefined && full !== undefined && full !== want.sha;
 }
 
 function headProblems(head: unknown, want: ReviewCheck): string[] {

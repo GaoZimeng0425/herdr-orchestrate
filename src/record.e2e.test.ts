@@ -126,7 +126,7 @@ test("a reviewer that touched its directory passes nothing, the coordinator may 
   build();
   const sha = commit(1);
   review(sha);
-  rig.sh(["touch", `${rig.root}/repo-A-reviewer/stray`]);
+  rig.sh(["touch", `${rig.root}/repo-A/stray`]);
   verdict(1, sha);
   expect(rig.orch("result", "r", "A", "reviewer").code).toBe(4);
   expect(state()).toBe("review");
@@ -185,6 +185,9 @@ test("a pass read after the work was handed out again does not verify the task",
   const sha = commit(1);
   review(sha);
   verdict(1, sha);
+  // 评审者还在的时候不让人进它正在看的目录；它退出了才行
+  expect(rig.orch("spawn", "r", "A", "implementer", "--brief", BRIEF, "--retry").err).toContain("里评审");
+  rig.stub("hc", `case "$2 $3" in "--json t92") [ "$1" = get ] && exit 3 ;; esac\n${rig.liveHc()}`);
   ok(rig.orch("spawn", "r", "A", "implementer", "--brief", BRIEF, "--retry"));
   ok(rig.orch("result", "r", "A", "reviewer"));
   expect(state()).toBe("running");
@@ -223,7 +226,7 @@ test("reading a counted review again after its worktree is gone adds nothing", (
   review(sha);
   verdict(1, sha);
   ok(rig.orch("result", "r", "A", "reviewer"));
-  rig.sh(["rm", "-rf", `${rig.root}/repo-A-reviewer`]);
+  rig.sh(["rm", "-rf", `${rig.root}/repo-A`]);
   rig.orch("result", "r", "A", "reviewer");
   expect(rig.ledger().map((l) => l.conclusion)).toEqual(["pass"]);
 });
@@ -265,7 +268,7 @@ test("a reviewer that cleans up after itself is still not trusted", () => {
   build();
   const sha = commit(1);
   review(sha);
-  const stray = `${rig.root}/repo-A-reviewer/stray`;
+  const stray = `${rig.root}/repo-A/stray`;
   rig.sh(["touch", stray]);
   verdict(1, sha);
   expect(rig.orch("result", "r", "A", "reviewer").code).toBe(4);
@@ -280,7 +283,7 @@ test("a directory that could not be read for a moment does not spoil the review"
   build();
   const sha = commit(1);
   review(sha);
-  const dir = `${rig.root}/repo-A-reviewer`;
+  const dir = `${rig.root}/repo-A`;
   rig.sh(["mv", dir, `${dir}.away`]);
   verdict(1, sha);
   expect(rig.orch("result", "r", "A", "reviewer").code).toBe(4);

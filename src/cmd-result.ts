@@ -1,14 +1,15 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import type { Args } from "./args";
 import { resolveRole, type Config } from "./config";
 import { Exit, HOME, fullShaAt, isReview, loadConfig, need, readOnlyIn, repoRoot } from "./context";
 import { fixLoopProblem } from "./fix-loop";
 import { fixingConflicts } from "./gate";
 import { unitRow, type Conclusion, type UnitRow } from "./ledger";
+import { nextStep } from "./next-step";
 import { MARKS, acceptTask, acceptable, changesCode, markTask, recordResult, type Mark, type Recorded } from "./record";
 import { placeFor, runAt, type Place } from "./remote";
 import { pickResult, resultName, writtenSince } from "./results";
-import { reviewProblems } from "./review";
+import { otherCommit, reviewProblems } from "./review";
 import { diffSnapshots, snapshotAt } from "./snapshot";
 import { loadState, storeDir, updateState, withWorker, type RunState, type Snapshot, type Worker } from "./state";
 import { judgeReview, needsOwnTask, resultProblem, type Finding, type Judgement, type Review } from "./verdict";
@@ -49,22 +50,26 @@ export function cmdResult(args: Args): void {
       if (s.tracked && w) updateState(repo, runName, (now) => withWorker(now, task, { ...(now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w), told: `result:${hash}` }));
       throw new Exit(1, [`结果文件格式不对：${dir}/${found}`, bad, `让这个 worker 按守则里的结果文件格式重写，结论不变只改格式：${tell(s, w, task, roleName, `结果文件格式不对，见 ${dir}/${found}`)}`].join("\n"));
     }
-    // 再看内容：按评审校验的角色（result = "review"）对照它起跑时附上的验收点逐条核对，不合格的不能拿来判结论，打回重评。
+    // 再看内容：按评审校验的角色（result = "review"）对照它起跑时附上的验收点逐条核对，不合格的不能拿来判结论，让它补全；评错了提交的才重评。
     // 升级前起的评审 worker 没附验收点（账本里没有这一项），它的结果内容不查，和升级前一样
     if (w?.acceptance && role.result === "review") {
       const place = placeFor(cfg, repo, HOME, w.machine);
-      const problems = reviewProblems(parsed, { acceptance: w.acceptance, sha: w.sha, fullSha: (sha) => fullShaAt(place, sha) });
+      const want = { acceptance: w.acceptance, sha: w.sha, fullSha: (sha: string) => fullShaAt(place, sha) };
+      const problems = reviewProblems(parsed, want);
       if (problems.length > 0) {
         throw new Exit(1, [
           `评审结果不合格，不能拿它裁定（${found}）：`,
           ...problems.map((x) => `- ${x}`),
-          `打回重评：orch spawn ${runName} ${task} ${roleName} --sha ${w.sha?.slice(0, 12) ?? "<提交>"} --task-brief <任务 brief> --brief <新的评审 brief>`,
+          ...(s.tracked && !otherCommit(parsed, want) ? [amend(repo, s, w, task, found, hash, problems), "它已经不在了，或者补过还是不合格，再重评："] : ["打回重评："]),
+          `  orch spawn ${runName} ${task} ${roleName} --sha ${w.sha?.slice(0, 12) ?? "<提交>"} --task-brief <任务 brief> --brief <新的评审 brief>`,
         ].join("\n"));
       }
     }
     process.stdout.write(text.endsWith("\n") ? text : text + "\n");
     const read = { runName, task, roleName, w, found, text, parsed: parsed as Record<string, unknown>, review: typeof review === "string" ? undefined : review };
-    const touched = readonlyProblem(task, roleName, w);
+    // 和实现者共用目录的，第一次读时核对过就不再核对：之后实现者回来接着改，不是评审者动的
+    const checked = w?.mode === "task" && w.recorded?.hash === hash && ![undefined, "tainted", "unchecked"].includes(w.recorded.conclusion);
+    const touched = checked ? undefined : readonlyProblem(task, roleName, w);
     if (touched) {
       // 结论先不用，但要留一条：确认目录是别人动的以后，协调者靠它 orch accept
       const r = settle(repo, cfg, s, read, touched.conclusion);
@@ -87,7 +92,13 @@ export function cmdResult(args: Args): void {
       printRecorded(recorded, runName, task);
       const row = recorded ? unitRow(readFileSync(`${storeDir(repo, runName)}/units.tsv`, "utf8"), task) : undefined;
       const research = row !== undefined && !changesCode(s, row.role ?? "", task, readOnlyIn(cfg));
-      if (research && (parsed as Record<string, unknown>).outcome === "succeeded") process.stdout.write(`没有评审这一步：抽查出处以后运行 orch accept ${runName} ${task} --reason "<抽查了什么>"\n`);
+      const helper = row !== undefined && role.read_only && row.role !== roleName && (parsed as Record<string, unknown>).outcome === "succeeded";
+      if (helper) process.stdout.write(`它是来帮忙的，${task} 的状态不因它改变。抽查出处以后，把结论贴进要用它的 brief，或用 orch fix、orch tell 的 --note 发过去\n`);
+      else if (research && (parsed as Record<string, unknown>).outcome === "succeeded") process.stdout.write(`没有评审这一步：抽查出处以后运行 orch accept ${runName} ${task} --reason "<抽查了什么>"\n`);
+      else {
+        const next = nextStep(cfg, loadState(repo, runName), readFileSync(`${storeDir(repo, runName)}/units.tsv`, "utf8"), task);
+        if (next) process.stdout.write(`下一步：${next}\n`);
+      }
     }
     return;
   }
@@ -97,6 +108,18 @@ export function cmdResult(args: Args): void {
     ? strayHint(s, w, task, roleName)
     : "worker 还没写；hc read 看它的屏幕";
   throw new Exit(1, `结果文件不在本机：${path}\n${hint}`);
+}
+
+/** 少写了几栏的，让原来的评审者补上就行，不用从头再评一遍。缺什么写成文件，返回要跑的命令。 */
+function amend(repo: string, s: RunState, w: Worker, task: string, found: string, hash: string, problems: readonly string[]): string {
+  const file = `${storeDir(repo, s.run)}/results/${found.replace(/\.json$/, "-problems.md")}`;
+  writeFileSync(file, [
+    `你的评审结果 ${found} 不合格，下面几处补全以后重新写这个文件：`, "", ...problems.map((x) => `- ${x}`), "",
+    "没验过的验收点要真去验，拿不出证据的发现就删掉，不要只补字样。已经核实过的结论不用改。",
+  ].join("\n") + "\n");
+  // 这一份看过了：orch wait 等的是补全以后的
+  updateState(repo, s.run, (now) => withWorker(now, task, { ...(now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w), told: `result:${hash}` }));
+  return `让它补全，不用重评：orch tell ${s.run} ${task} ${w.role} --note ${file}`;
 }
 
 /** 让它改一下再交的命令。旧账本不记谁欠结果，照旧直接 hc send。 */
@@ -162,7 +185,7 @@ function printRecorded(r: (Recorded & { readonly conclusion?: Conclusion }) | un
   if (!r) return;
   const todo: Partial<Record<Conclusion, string>> = {
     stale: "评审之后分支上有新提交，这个结论作废：对最新的提交重新起评审",
-    tainted: `评审者的目录被改过。是它改的就在干净的检出上重评；确认是别人改的，运行 orch accept ${runName} ${task} --reason "<谁改的>"`,
+    tainted: `评审者的目录被改过。是它改的，先把它改的撤掉（目录要回到被评的提交、没有没提交的改动），再重评；确认是别人改的，运行 orch accept ${runName} ${task} --reason "<谁改的>"`,
     unchecked: `找不到任务的分支，没法确认评的是不是最新的提交。核对以后运行 orch accept ${runName} ${task} --reason "<怎么核对的>"`,
     unverified: `补验完、或用户定了，运行 orch accept ${runName} ${task} --reason "<证据>"`,
     confirm: `确认没改行为，运行 orch accept ${runName} ${task} --reason "<为什么>"；改了就重评`,
@@ -184,13 +207,18 @@ function readonlyProblem(task: string, role: string, w: Worker | undefined): { r
   }
   const diff = diffSnapshots(w.snapshot, after);
   if (!diff) return undefined;
+  // 共用目录里只是多了提交：结论本来就只对评的那个提交算数，由 conclusionFor 判成 stale，不另算一种
+  if (w.mode === "task" && diff.headFrom !== diff.headTo && diff.appeared.length === 0 && diff.vanished.length === 0) {
+    process.stdout.write(`注意：评审期间 ${w.worktree} 里有了新提交 ${diff.headTo.slice(0, 12)}。看一眼是谁提交的：评审者不该提交，是它的就先撤掉\n`);
+    return undefined;
+  }
   return { conclusion: "tainted", message: [
     `任务 ${task} 的 ${role} 是只读角色，但它的目录和起跑时不一样，这份结论先别用。`,
     `目录：${w.worktree}`,
     ...(diff.headFrom !== diff.headTo ? [`HEAD：${diff.headFrom} → ${diff.headTo}`] : []),
     ...(diff.appeared.length > 0 ? [`跑的过程中新出现：${diff.appeared.join("、")}`] : []),
     ...(diff.vanished.length > 0 ? [`起跑时有、现在没了：${diff.vanished.join("、")}`] : []),
-    "对照这份清单：是它改的，评审结论作废，在干净的检出上重评；改动落在仓库根目录的（调研直接跑在那里），拿去问用户，不要自己还原；是别人改的，结论照常用。",
+    "对照这份清单：是它改的，评审结论作废，先把它改的撤掉再重评；改动落在仓库根目录的（调研直接跑在那里），拿去问用户，不要自己还原；是别人改的，结论照常用。",
   ].join("\n") };
 }
 

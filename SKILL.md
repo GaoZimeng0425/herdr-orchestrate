@@ -20,7 +20,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 - 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验证命令，第 2 步写进计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。每个任务的验收点写在它自己的 brief 里（ACCEPTANCE 栏，见 brief.md），评审按它逐条核对。
 - 一个 agent 在本会话里就能做完的，**不编排**：告诉用户，直接做。
 - 定级别：配置里没有 `defaults.mode` 时，问用户这一个问题「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
-- 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（评审通过就合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。
+- 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（全部做完、整体验证通过，再由你一次合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。
 - 把框架（任务、依赖、谁改哪些路径）讲给用户。plan、auto **停下等用户说开始**；bypass 讲完直接开始。
 
 完成标准：用户明确说了开始，或级别是 bypass。
@@ -45,12 +45,12 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 循环，直到完成条件满足：
 
-1. **补位**：先 `orch ready <run>` 看各状态有几个、现在能起哪些（依赖到了 verified、没有在跑的任务在改同一批文件、没超过 `max_parallel`），把列出来的用 `orch spawn` 起起来（可以并行起，超出名额的它会拒绝，退出码 1，等有任务到 verified 再起）；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。编排中途加任务，写进 `plan.toml`，再跑一次 `orch plan <run>`。
+1. **补位**：先 `orch ready <run>` 看各状态有几个、有没有「等你动手」的（结果读过了、下一步还没做，先做这些，不做就一直占着名额）、现在能起哪些（依赖到了 verified、没有在跑的任务在改同一批文件、没超过 `max_parallel`），把列出来的用 `orch spawn` 起起来（可以并行起，超出名额的它会拒绝，退出码 1，等有任务到 verified 再起）；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。编排中途加任务，写进 `plan.toml`，再跑一次 `orch plan <run>`。
 2. **等**：`orch wait <run>`（Bash 工具的 `timeout` 给 600000）。有事要处理它才返回，每条都带下一步的命令。auto、bypass 级别下，实现者交了合格的结果，它自己起评审，返回时说一声「已经自动起了评审」，那些不用你管。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。到点返回只是例行检查，不是失败。
 3. **处理每个事件**。状态和评审结论由 `orch` 记进 `units.tsv` 和 `ledger.tsv`（`spawn`、`result` 自动记，另有下面的 `accept`、`mark`），你不手改这两个文件：
    - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功、`orch wait` 没替你起评审的（plan 级别，或者它写了没起的原因）→ 先解决那个原因，再 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>`；任务 brief 的验收点由 orch 抽出来附给 reviewer。
    - 评审回来：`orch result <run> <task> reviewer` 原样打出结果文件，后面跟 orch 判的结论，照它行动：
-     - 退出码 1 → 提示里写明是哪种、怎么做：不合格的（验收点没逐条交代、发现没有证据、提交号对不上）打回重评，不裁定；格式不对的让它只改格式、不改结论地重写。
+     - 退出码 1 → 提示里写明是哪种、怎么做：不合格的不裁定：少写了的（验收点没逐条交代、发现没有证据）照提示用 `orch tell` 让原来的评审者补全，评错了提交的重评；格式不对的让它只改格式、不改结论地重写。
      - 要修 → `orch fix <run> <task>`：它把要修的条目写成文件，发给**原来的**实现者，不夹 minor；你要补充、或觉得哪条不用修，写进一个文件用 `--note` 带上。它拒绝时照提示办（等名额，或换人接手）。minor 按 `orch result` 列的行抄进 `followups.md`，留到收尾一次修。
      - 通过 → 已经记成 verified，去补位。提示「分支上有新提交」的，这个结论作废，对最新的提交重新起评审。
      - 列在「要另派任务修」下面的（minor 里以「前面任务带来的」开头、本来算 blocker 或 major 的）→ 是这轮自己写出来的，不是旧问题，必须修，不留到收尾：先 `git blame` 看一眼，是别人合进主线的，当「原来就有」处理；是这轮任务的，把修复写成新任务加进 `plan.toml`（`deps` 写带来它的和报出它的任务），`orch plan` 以后照常起。
@@ -60,7 +60,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
      - 没评成 → 按 failure.md 处理这个评审者。
      - 退出码 6（修复在打转，或评审到了轮数上限）→ 按 failure.md 的「修复循环」换做法，不要再照常派一轮修复。
      - 你认为某条严重度标错了（major 其实不影响行为，或 minor 其实会出错），按级别：plan 写进 `gates.md` 问用户，auto、bypass 自己改判并记进 `decisions.tsv`；改判以后没有要修的了，用 `orch accept` 记成通过，理由写哪一条、为什么；反过来，验过的又要改，用 `orch mark <run> <task> fixing`，再照「要修」办，要修什么写进 `--note` 的文件。
-   - 调研回来：没有评审这一步，抽查出处后 `orch accept`。
+   - 调研回来：先看它是谁的。任务本身就是调研的，没有评审这一步，抽查出处后 `orch accept`。来给别的任务帮忙的，抽查后把结论贴进要用它的 brief，或用 `--note` 发过去；**不 `orch accept`**，那会把它帮的那个任务整个记成通过。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，按当前级别处理（modes.md）：plan 一律转给用户，auto 推不出才问，bypass 自己答并记下。**不替用户确认任何对外或不可逆的事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
    - 活干完的 worker 由 orch 自动关掉，输出里会写「已经关掉」，不用你管：评审和来帮忙的调研是交了并读过，实现者是任务到了 verified 或有了别的结局、或者已经换人接手。关掉的不能再发消息，还有要做的就起一个新的。
@@ -69,15 +69,17 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 不要轮询、不要写等待循环、不要当场细看 diff：要看就派 reviewer。
 
-### 5. 落地
+### 5. 验证与落地
 
-按第 1 步定的方式，读 `<R>/references/landing.md` 照做。
+先验合在一起的样子，再合进主线，所以按下面的顺序做：
+
+1. **清理 minor**：以「原来就有」开头的不在这里修，列进汇报，值得修的另立任务。其余的，全部任务 verified 后，`followups.md` 里有条目，就按任务分组派 implementer 一次修完，每组只评一次。修不修：`standing.md` 写了「minor 必修」就必修；否则 plan 问用户，auto、bypass 自己判断值不值得，修与不修都列进汇报。
+2. **整体验证**：minor 清理完以后（先验再清理的，代码变了还得重验），在自己的终端里运行 `orch verify <run>`（Bash 工具的 `timeout` 给 600000）。它把评审通过的提交和当前主线合到一起，跑每个任务的 `verify`，都过了再起一个评审者逐条核对整体验收标准；接着照常 `orch wait`、`orch result <run> final reviewer`。合不拢、没过、要修的，照它的提示加一个修复任务，验过以后再运行一次。细节见 `<R>/references/landing.md`「整体验证」。
+3. **落地**：整体验证通过以后，按第 1 步定的方式，照 `<R>/references/landing.md` 做。没通过的不合进主线。
 
 ### 6. 收尾
 
 - `units.tsv` 里每个任务都到终态（landed / verified / failed / abandoned），每个起过的终端都有交代。
-- 清理 minor：以「原来就有」开头的不在这里修，列进汇报，值得修的另立任务。其余的，全部任务 verified 后，`followups.md` 里有条目，就按任务分组派 implementer 一次修完（任务分支还在的在原分支上修，已合并的基于主线新开一个任务），每组只评一次。修不修：`standing.md` 写了「minor 必修」就必修；否则 plan 问用户，auto、bypass 自己判断值不值得，修与不修都列进汇报。
-- **整体验证**：minor 清理完以后（先验再清理的，代码变了还得重验），在自己的终端里运行 `orch verify <run>`（Bash 工具的 `timeout` 给 600000）。它把评审通过的提交和当前主线合到一起，跑每个任务的 `verify`，都过了再起一个评审者逐条核对整体验收标准；接着照常 `orch wait`、`orch result <run> final reviewer`。合不拢、没过、要修的，照它的提示加一个修复任务，验过以后再运行一次。细节见 `<R>/references/landing.md`「整体验证」。
 - 清理：`orch clean <run>`。它关掉还开着的 worker、删掉干净的 worktree；有未提交改动的会列出来并退出码 1，这些拿去问用户。
 - 向用户汇报：完成条件和计数、整体验证的结论（没做或没过的照实说）、每个任务的结论与证据、放弃了什么及原因、待拍板事项、账本路径。
 

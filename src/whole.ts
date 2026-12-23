@@ -106,9 +106,23 @@ export function goalsHold(s: RunState, plan: Plan, units: readonly Unit[], ledge
     && row !== undefined && row.head_sha === sha && PASSED.includes(row.conclusion);
 }
 
+/**
+ * 整体验证过的那份代码已经进了主线，做成的任务都在里面。落地以后主线就变了，不能因为这个又要求验一遍。
+ * 主线之后又往前走的，不是这轮的东西；用 squash 合的，提交号对不上就比内容。
+ */
+export function landedWhole(place: Place, s: RunState, plan: Plan, units: readonly Unit[], ledger: string): boolean {
+  const { final } = s;
+  if (!final?.sha || final.inputs.at(-1) !== inputsOf([], plan).at(-1)) return false;
+  const tree = (ref: string) => { const r = runAt(place, ["git", "-C", place.repo, "rev-parse", "--verify", "-q", `${ref}^{tree}`]); return r.code === 0 ? r.out : undefined; };
+  const inMain = isAncestor(place, final.sha, "HEAD") || (tree("HEAD") !== undefined && tree("HEAD") === tree(final.sha));
+  return inMain && doneTasks(plan, units).every((t) => { const sha = lastVerdict(ledger, t.id)?.head_sha; return sha !== undefined && sha !== "" && isAncestor(place, sha, final.sha); })
+    && commandsOf(plan, units).every((c) => final.passed.includes(c)) && goalsHold(s, plan, units, ledger, final.sha);
+}
+
 /** 现在这些代码整体验过没有。验过以后又多了任务、主线又往前走了、标准改了，都不算。 */
 export function wholeVerified(place: Place, s: RunState, plan: Plan, units: readonly Unit[], ledger: string): boolean {
   const { final } = s;
+  if (landedWhole(place, s, plan, units, ledger)) return true;
   return final !== undefined && final.sha !== "" && same(inputsOf(wholeOf(place, plan, units, ledger).parts, plan), final.inputs)
     && commandsOf(plan, units).every((c) => final.passed.includes(c)) && goalsHold(s, plan, units, ledger, final.sha);
 }

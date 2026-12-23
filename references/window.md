@@ -6,7 +6,7 @@
 orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--allow-overlap] [--retry]
 ```
 
-它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；`detached` 角色检出到 `--sha`，评审必须给 `--sha` 和 `--task-brief`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去（评审的还带上任务 brief 里切出来的验收点）。
+它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；评审直接用实现者的目录，那个目录用不了时才按 `--sha` 单独检出；评审必须给 `--sha` 和 `--task-brief`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去（评审的还带上任务 brief 里切出来的验收点）。
 
 `--title` 只在第一次起这个任务时必填。worker 地址、worktree、tab 都记在 `.orch/<run>/run.json`，由 orch 维护，你只读。
 
@@ -50,11 +50,11 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 另一个 `orch` 命令刚给这个任务起了同一个角色：不用再起。
   - `result = "review"` 的角色（评审）：缺 `--sha` 或 `--task-brief` 是 64；`--sha` 不是那台仓库里的提交、任务 brief 的 ACCEPTANCE 栏切不出验收点是 1。这些都起不了评审。
 
-`orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，照提示打回重评，不裁定（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 有验收点没验 / 待确认 / 结论不算数 / 没评成）、各严重度的条数、要修的条目、`followups.md` 要抄的行。最后一行写它记了什么账、下一步做什么。照这一段行动，不用回去数 findings。
+`orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，不裁定；照提示让它补全，评错了提交的才重评（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 有验收点没验 / 待确认 / 结论不算数 / 没评成）、各严重度的条数、要修的条目、`followups.md` 要抄的行。最后一行写它记了什么账、下一步做什么。照这一段行动，不用回去数 findings。
 
 `orch result` 另有退出码 **4**：结果文件已经打出来了，但这个角色是只读的（roles.toml 里 `read_only = true`，现在是评审和调研），它的目录和起跑时不一样，输出里有改动清单；或者目录现在读不了，输出里是原因。这份结论先别用。
 
-- 清单是它改的：评审结论作废，在干净的检出上重评。
+- 清单是它改的：评审结论作废。它用的是实现者的目录，先把它改的撤掉，再重评；没撤干净的，`orch spawn` 会拒绝。
 - 改动落在仓库根目录（调研直接跑在那里）：拿去问用户，不要自己还原。
 - 清单是别人改的（比如你自己刚在仓库根目录动了文件）：结论照常用；评审没有要修的，用 `orch accept` 记成通过。
 - 核对只看 HEAD 和没提交改动的清单：被 .gitignore 忽略的文件、本来就没提交的文件又改了内容，这两类看不见。

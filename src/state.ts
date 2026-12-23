@@ -14,7 +14,8 @@ export interface Worker {
   readonly attempt: number;
   readonly address: string;
   readonly worktree: string;
-  readonly mode: "branch" | "detached" | "none";
+  /** task：和改这个任务的人共用一个目录 */
+  readonly mode: "branch" | "task" | "detached" | "none";
   readonly delivered: boolean;
   /** 起在另一台时的机器名；本机为空 */
   readonly machine?: string;
@@ -62,10 +63,14 @@ export interface Start {
   readonly at: number;
 }
 
+export type Decision = { readonly file: string } | { readonly text: string };
+
 export interface TaskState {
   readonly title: string;
   readonly tab?: string;
   readonly workers: readonly Worker[];
+  /** 协调者给这个任务补充过、驳回过、答复过的：一个文件，或一行话。评审者要知道，不然会照旧标准再报一遍 */
+  readonly decisions?: readonly Decision[];
   /** 从什么时候起占着名额和文件。撞上了，后来的等先来的：最早的那个总能往前走，不会互相等死 */
   readonly since?: number;
   /** 用户重开过的任务：重开时每个角色起到了第几个。评审轮数、失败都从这之后算 */
@@ -157,4 +162,11 @@ export function withWorker(s: RunState, id: string, w: Worker): RunState {
   const t = s.tasks[id];
   const known = t.workers.some((x) => x.address === w.address);
   return withTask(s, id, { ...t, workers: known ? t.workers.map((x) => (x.address === w.address ? w : x)) : [...t.workers, w] });
+}
+
+/** 记一条协调者的决定；一样的不重复记。 */
+export function withDecision(s: RunState, id: string, d: Decision): RunState {
+  const t = s.tasks[id];
+  const had = t?.decisions ?? [];
+  return !t || had.some((x) => JSON.stringify(x) === JSON.stringify(d)) ? s : withTask(s, id, { ...t, decisions: [...had, d] });
 }

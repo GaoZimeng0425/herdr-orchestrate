@@ -163,7 +163,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <tr><th>角色</th><th>做什么</th><th>在哪干活</th><th>默认模型</th></tr>
     <tr><td>实现者 implementer</td><td>写功能</td><td>独立的 worktree 和分支</td><td>opus，xhigh</td></tr>
     <tr><td>修 bug 者 fixer</td><td>先写一条会失败的测试，再修</td><td>同上</td><td>opus，xhigh</td></tr>
-    <tr><td>评审者 reviewer</td><td>自己重跑验证，逐条核对验收点</td><td>检出到被评提交的只读目录</td><td>opus，high</td></tr>
+    <tr><td>评审者 reviewer</td><td>自己重跑验证，逐条核对验收点</td><td>实现者的目录，只看只跑、不许改</td><td>opus，high</td></tr>
     <tr><td>调研者 explorer</td><td>查资料，每条结论带出处</td><td>仓库根目录，只读</td><td>sonnet，medium</td></tr>
   </table></div>
 </section>
@@ -208,10 +208,10 @@ button{font:inherit;color:inherit;cursor:pointer}
   <p>agent 会忘步骤、数错条数、觉得「差不多了」。所以能写成规则的都放进 <code>orch</code>：任务能不能起、评审算不算通过、状态怎么变。协调者只做规则定不了的事，比如怎么拆任务、某条意见是不是标重了。</p>
 
   <h3>干活的人不给自己打分</h3>
-  <p>实现者说「测试都过了」只算自述。评审者是另一个全新的会话，在自己的目录里重跑验证，对任务说明里的验收点一条条交代。漏一条，<code>orch</code> 就不认这份评审：</p>
+  <p>实现者说「测试都过了」只算自述。评审者是另一个全新的会话，在实现者的目录里重跑验证（依赖都在，不用重装；改了东西结论就作废），对任务说明里的验收点一条条交代。漏一条，<code>orch</code> 就不认这份评审，让它补全：</p>
 <pre>orch result: 评审结果不合格，不能拿它裁定（login-reviewer-1.json）：
 - coverage 缺第 1 条（任务 brief 共 2 条验收点，一条不能漏）
-打回重评：orch spawn fav login reviewer --sha a7b6ccc8b517 …</pre>
+让它补全，不用重评：orch tell fav login reviewer --note …/login-reviewer-1-problems.md</pre>
   <p>早期有一轮编排的数据：22 次评审里，12 次查出了会出错的问题。所以评审这一步不省。</p>
 
   <h3>结论只对那一个提交有效</h3>
@@ -266,7 +266,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <tr><td>实现完起评审</td><td>你看过再起</td><td>自动起</td><td>自动起</td></tr>
     <tr><td>worker 提问</td><td>都转给你</td><td>推不出答案才问你</td><td>自己答，记下依据</td></tr>
     <tr><td>大决策</td><td>问你</td><td>问你</td><td>自己定，记下依据</td></tr>
-    <tr><td>合并</td><td>只交分支，你来合</td><td>默认你来合，可以授权它合</td><td>评审通过它就合</td></tr>
+    <tr><td>合并</td><td>只交分支，你来合</td><td>默认你来合，可以授权它合</td><td>全部做完、整体验证通过，它一次合</td></tr>
     <tr><td>适合</td><td>方案没定、风险高</td><td>大多数时候</td><td>任务清楚、错了好回退</td></tr>
   </table></div>
   <div class="note"><p>三个级别有同一条底线：对外发消息、删分支或数据、force-push、部署、花钱，都要停下来等你，bypass 也一样。</p></div>
@@ -310,7 +310,7 @@ orch config         # 在你的项目根目录运行，退出码 0 才算配好<
   <div class="note"><p>别直接关掉协调者的终端：worker 会跟着一起结束，没提交的改动就丢了。有话也跟协调者说，不要直接打给 worker，否则账本不知道它又领了活。</p></div>
 
   <h3>做完以后你拿到什么</h3>
-  <p>默认（stack）是一串评审通过的分支，形如 <code>orch/fav/login</code>，后面的可能包含前面的代码，按它给的顺序合。另有一个 <code>orch/fav/final</code>，是全部合好并验过的样子，用来看，不用来交付。合并以后告诉它一声，它会标成 landed，再用 <code>orch clean fav</code> 收掉终端和干净的目录，分支保留。</p>
+  <p>默认（stack）是一串评审通过的分支，形如 <code>orch/fav/login</code>，后面的可能包含前面的代码，按它给的顺序合。另有一个 <code>orch/fav/final</code>，是全部合好并验过的样子，想一次合完就合它。合并以后告诉它一声，它会标成 landed，再用 <code>orch clean fav</code> 收掉终端和干净的目录，分支保留。</p>
 </section>
 
 <section id="trouble">
@@ -447,7 +447,7 @@ const STEPS = [
     out: "合好了：分支 orch/fav/final，提交 2d6c1a607ea0，目录 ~/repo-final-fav\n跑 test -f src/auth/login.ts\n跑 test -f src/profile/page.ts\n2 条命令在合好的代码上都过了\n已经起了评审，逐条核对 1 条整体验收标准。下一步：orch wait fav\n\n（评审通过后再运行一次）\n整体验收标准也核对过了：整体验证通过", s: ["verified", "verified"], tabs: [COORD, ["final 整体验证 · 评审", "评审 t96"]] },
   { who: "协调者和你", title: "交付和清理", cmd: "orch clean fav", kind: REAL,
     text: "<p>协调者汇报结论、证据和待你定的事，交给你两个分支。你合并后告诉它，它用 <code>orch mark</code> 记成 landed。</p><p>清理只删干净的目录，分支都留着。目录里还有没提交的改动，它会留下来问你。</p>",
-    out: '{\n  "dryRun": false,\n  "terminals": ["t91","t92","t93","t94","t95","t96"],\n  "removed": [\n    "~/repo-login", "~/repo-login-reviewer", "~/repo-login-reviewer-2",\n    "~/repo-profile", "~/repo-profile-reviewer",\n    "~/repo-final-fav-reviewer", "~/repo-final-fav"\n  ],\n  "kept": []\n}', s: ["landed", "landed"], tabs: [COORD] },
+    out: '{\n  "dryRun": false,\n  "terminals": ["t91","t92","t93","t94","t95","t96"],\n  "removed": [\n    "~/repo-login",\n    "~/repo-profile",\n    "~/repo-final-fav"\n  ],\n  "kept": []\n}', s: ["landed", "landed"], tabs: [COORD] },
 ];
 
 let at = 0;
@@ -481,7 +481,7 @@ $("dots").onclick = (e) => { const b = e.target.closest("button"); if (b) show(N
 show(0);
 
 const QS = [
-  ["实现者交了结果，写着「测试全部通过」。任务算完成了吗？", ["算，有测试为证", "不算，要等评审"], 1, "这是自述。评审者会在自己的目录里重跑一遍，并逐条核对验收点，通过后才是 verified。"],
+  ["实现者交了结果，写着「测试全部通过」。任务算完成了吗？", ["算，有测试为证", "不算，要等评审"], 1, "这是自述。评审者会自己重跑一遍，并逐条核对验收点，通过后才是 verified。"],
   ["评审报了 3 个 minor，没有别的问题。接下来？", ["算通过，minor 记下来最后修", "发回去修完再评"], 0, "minor 不影响行为，为它再跑一轮修复和评审不划算。它们进 followups.md，收尾时一次处理。"],
   ["评审通过后，分支上又多了一个改注释的提交。可以合并吗？", ["可以，只是注释", "不可以，要重新评审"], 1, "结论绑定提交号，有新提交就作废。程序分不清改的是不是「只是注释」，所以一律重评。"],
   ["两个任务没有依赖关系，但都要改 src/auth/。会怎样？", ["一前一后跑，后面的接着前面的代码", "同时跑，最后解决冲突"], 0, "orch 按计划里的 files 判断重叠，后起的分支从先做完的那个提交开始。确认不冲突时可以带 --allow-overlap 让它们同时跑。"],

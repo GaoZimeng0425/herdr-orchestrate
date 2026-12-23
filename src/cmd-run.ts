@@ -7,6 +7,7 @@ import { deciding, limitOf, occupied, startingIn, withStarting } from "./gate";
 import { LEDGER_HEADER } from "./ledger";
 import { replaceFile, withLock } from "./lock";
 import { landingFor, parseRunMode, pickRunMode } from "./mode";
+import { nextStep } from "./next-step";
 import { coordinatorTitle, tabTitle } from "./naming";
 import { BUSY_STATES, DONE_STATES, FINAL, UNITS_HEADER, overlapsIn, parsePlan, parseUnits, readinessOf, unitsLine } from "./plan";
 import { checkMachine, mustAt, placeFor, runAt } from "./remote";
@@ -155,7 +156,8 @@ export function cmdReady(args: Args): void {
   const cfg = loadConfig(repo);
   const s = loadState(repo, runName);
   const units = withStarting(loadUnits(repo, runName), startingIn(s));
-  const busy = occupied(cfg, s, unitsText(repo, runName));
+  const table = unitsText(repo, runName);
+  const busy = occupied(cfg, s, table);
   // 旧账本照旧只数总数：它的状态是手工记的，分不清在哪台
   const places = [undefined, ...(s.tracked ? Object.keys(cfg.machines) : [])].map((machine) => {
     const count = s.tracked ? busy.filter((o) => o.machine === machine).length : units.filter((u) => BUSY_STATES.includes(u.state)).length;
@@ -169,6 +171,7 @@ export function cmdReady(args: Args): void {
   // 整体验证不占名额，单独说
   const toDecide = deciders.filter((id) => !(id === FINAL && s.final));
   const finalWaits = toDecide.length < deciders.length;
+  const stuck = units.flatMap((u) => { const next = nextStep(cfg, s, table, u.id); return next ? [`  ${u.id}（${u.state}）  ${next}`] : []; });
   const can: string[] = [];
   const waits: string[] = [];
   const outside: string[] = [];
@@ -184,14 +187,18 @@ export function cmdReady(args: Args): void {
   const ended = unlisted.length === 0 && mine.every((u) => [...DONE_STATES, "failed", "abandoned"].includes(u.state)) && mine.some((u) => plan.writers.has(u.id) && DONE_STATES.includes(u.state));
   const ledger = s.tracked ? readFileSync(`${storeDir(repo, runName)}/ledger.tsv`, "utf8") : "";
   const whole = s.tracked && s.planned && ended && !wholeVerified(placeFor(cfg, repo, HOME, undefined), s, plan, units, ledger);
+  const open = mine.filter((u) => u.state === "verified" && plan.writers.has(u.id)).map((u) => u.id);
+  const toLand = s.final?.sha && s.mode && open.length > 0 && landingFor(s.mode, cfg.defaults.landing) === "full"
+    ? [`下一步落地：按 landing.md「full」把 ${s.final.branch}（${s.final.sha.slice(0, 12)}）合进主线，再把 ${open.join("、")} 记成 landed。`] : [];
   const counts = [...Map.groupBy(mine, (u) => u.state)].map(([state, us]) => `${state} ${us.length}`);
   process.stdout.write([
     `共 ${mine.length} 个任务：${counts.join("、")}。`,
     load,
     ...(toDecide.length > 0 ? [`等确认的先处理，它们占着名额：${toDecide.join("、")}。`] : []),
     ...(finalWaits ? ["整体验证的评审等你确认。"] : []),
+    ...(stuck.length > 0 ? ["等你动手，不做就一直占着名额：", ...stuck] : []),
     ...(unlisted.length > 0 ? [`计划里新加的还没登记，先运行 orch plan ${runName}：${unlisted.join("、")}`] : []),
-    ...(s.tracked && s.planned && s.final && ended && !whole ? ["整体验证通过了。", ...wholeOf(placeFor(cfg, repo, HOME, undefined), plan, units, ledger).notes.map((n) => `  注意：${n}`)] : []),
+    ...(s.tracked && s.planned && s.final && ended && !whole ? ["整体验证通过了。", ...toLand, ...wholeOf(placeFor(cfg, repo, HOME, undefined), plan, units, ledger).notes.map((n) => `  注意：${n}`)] : []),
     ...(whole ? [`任务都有结局了：运行 orch verify ${runName}，合到一起再验一次。`] : []),
     ...(can.length > 0 ? [`现在可以起${full ? "（等腾出名额）" : ""}：`, ...can] : ["现在没有可以起的。"]),
     ...(waits.length > 0 ? ["等着：", ...waits] : []),
@@ -227,7 +234,7 @@ export function cmdClean(args: Args): void {
   const machines = [...new Set(places.map((w) => w.machine))];
   const perMachine = machines.map((machine) => {
     const place = placeFor(cfg, repo, HOME, machine);
-    const dirs = [...new Set(places.filter((w) => w.machine === machine && w.mode !== "none").map((w) => w.worktree))]
+    const dirs = [...new Set(places.filter((w) => w.machine === machine && w.mode !== "none" && w.mode !== "task").map((w) => w.worktree))]
       .filter((d) => runAt(place, ["test", "-e", d]).code === 0);
     const dirty = dirs.map((d) => ({ machine: machine ?? null, dir: d, changes: isFinal(d) ? foreignIn(place, s.final!).join("\n") : runAt(place, ["git", "-C", d, "status", "--porcelain"]).out })).filter((x) => x.changes);
     const removable = dirs.filter((d) => !dirty.some((x) => x.dir === d));

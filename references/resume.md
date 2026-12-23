@@ -8,7 +8,8 @@
 
 ## 接续
 
-1. 读 `.orch/<run>/resume.md`、`standing.md`、`plan.toml`、`units.tsv`、`ledger.tsv`。账本是权威，不从头重新推导。
-2. `run.json` 记着每个 worker 的地址和 worktree。用 `hc ls` 按 `orch.run=<run>` 标签确认哪些还活着；死掉的按分支和 worktree 认领工作，不按旧地址。
-3. 对照 git（`git log`、分支的 head SHA）核对账本；SHA 变了的 verified 结论作废。
-4. 从第 4 步「滚动推进」继续。
+1. 先运行 `orch init <run>`（不用带 `--mode`，沿用账本里的）：把协调者登记成你现在这个终端，已有的账本不动。不做的话，新起的 worker 会往原来的终端汇报，`orch verify` 也不起评审。
+2. 读 `.orch/<run>/resume.md`、`standing.md`、`plan.toml`、`units.tsv`、`ledger.tsv`、`gates.md`（等用户拍板的）、`followups.md`（留到收尾修的）。账本是权威，不从头重新推导。
+3. `run.json` 记着每个 worker 的地址和 worktree。用 `hc ls` 按 `orch.run=<run>` 标签确认哪些还活着；死掉的按分支和 worktree 认领工作，不按旧地址。
+4. 对照 git（`git log`、分支的 head SHA）核对账本；SHA 变了的 verified 结论作废。
+5. `orch ready <run>` 看哪些等你动手、能起哪些，从第 4 步「滚动推进」继续。

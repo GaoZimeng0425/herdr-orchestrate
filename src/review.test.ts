@@ -47,6 +47,11 @@ describe("reviewProblems", () => {
       expect(reviewProblems({ ...good(), findings: undefined }, want)).toEqual(["findings 不是数组（没有发现就交空数组）"]);
     });
 
+    test("a line number written as text is good enough", () => {
+      const f = { file: "a.ts", line: "12", severity: "minor", summary: "s", evidence: "e" };
+      expect(reviewProblems({ ...good(), findings: [f] }, want)).toEqual([]);
+    });
+
     test("every finding needs a file, a line, a severity, a summary and evidence", () => {
       const bare = { file: "", line: -1, severity: "info", summary: "" };
       expect(reviewProblems({ ...good(), findings: [bare] }, want)).toEqual([
