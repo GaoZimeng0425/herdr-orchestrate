@@ -67,7 +67,8 @@ function look(run_: string, dir: string, task: string, w: Worker): readonly Seen
   const busy = seen("busy", `${who}${w.owes ? ` ${Math.round(age / 60_000)} 分钟` : ""}`);
   // 交了的先读，别的读完再说；它可能还没收工，那就还算在干活
   if (fresh) return [seen("news", `${who} 交了结果：orch result ${run_} ${task} ${w.role}`, `result:${fresh}`), ...(state === "booting" ? [busy] : [])];
-  if (state === "booting") return [busy];
+  // 一直不报状态、任务又没发出去的，不是在干活；orch spawn 可能还在等它就绪，过了那段再说
+  if (state === "booting" && (w.delivered || w.unsure || rest > 0)) return [w.delivered || w.unsure ? busy : { ...busy, recheck: rest }];
   if (settling) return [{ ...busy, recheck: rest }];
   // 不欠结果的，闲着、退出了都不用管；要用它的时候（orch fix）再查
   if (w.owes === undefined) return [];
@@ -79,7 +80,7 @@ function look(run_: string, dir: string, task: string, w: Worker): readonly Seen
     const fix = `运行 orch deliver ${run_} ${task} ${w.role}`;
     return [seen("news", w.unsure
       ? `${who} 的任务发过，但没确认送达：hc read ${w.address} 看它收到没有，确认没收到才${fix}`
-      : `${who} 起来了，任务还没发${state === "blocked" ? "，卡在对话框上" : ""}：hc read ${w.address}，处理后${fix}`, `undelivered:${state}:${at}`)];
+      : `${who} 起来了，任务还没发${state === "blocked" ? "，卡在对话框上" : state === "booting" ? "，它也一直没报状态" : ""}：hc read ${w.address}，处理后${fix}`, `undelivered:${state}:${at}`)];
   }
   if (state === "blocked") return [seen("news", `${who} 停在对话框或提问上：hc read ${w.address}`, `blocked:${at}`)];
   if (w.recorded?.blocked) return [seen("asking", who)];
@@ -112,6 +113,12 @@ function tellAll(repo: string, runName: string, xs: readonly Seen[], key: (x: Se
     return withWorker(acc, x.task, { ...rest, ...(told ? { told } : {}) });
   }, now));
 }
+
+/**
+ * 说过了、还停着、但可能自己接着干的：用量到顶在等恢复，或者用户直接在它窗口里处理了。
+ * 第二次等到它就别马上返回：成功了不发消息，没人在等就没人知道它做完了。退出了的、任务没发出去的不会自己好。
+ */
+const mayResume = (x: Seen): boolean => x.kind === "news" && x.worker.told === x.key && /^(idle|error|blocked|unknown)/.test(x.key);
 
 interface Handled {
   /** 已经自动做了的 */
@@ -169,7 +176,7 @@ export function cmdWait(args: Args): void {
     // 又在干活了：之前说的那件事过去了，再出就是新的一次
     const over = seen.filter((x) => x.kind === "busy" && x.worker.told !== undefined && !x.worker.told.startsWith("result:"));
     if (over.length > 0) tellAll(repo, runName, over, () => undefined);
-    if (fresh.length > 0 || why === "message" || left <= 0 || !busy) {
+    if (fresh.length > 0 || why === "message" || left <= 0 || !(busy || seen.some(mayResume))) {
       if (fresh.length > 0) tellAll(repo, runName, fresh.filter((x) => !handled.later.has(idOf(x))), (x) => x.key);
       process.stdout.write(report(seen, fresh, why === "message", busy, handled));
       return;
@@ -198,6 +205,7 @@ function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean,
     ...part("之前说过、还没处理", seen.filter((x) => x.kind === "news" && !fresh.includes(x))),
     ...inline("等你答复", seen.filter((x) => x.kind === "asking")),
     ...inline("还在干", seen.filter((x) => x.kind === "busy")),
+    ...(!busy && seen.some(mayResume) ? ["停着的如果是在等用量恢复，就再运行一次 orch wait 接着等；不是的，现在处理"] : []),
     ...(!busy ? ["没有在干活的 worker：处理完上面的，再用 orch ready 看哪些等你动手、能起哪些"] : fresh.length === 0 && !message ? ["到点了，没有新情况。比 brief 的 TIMEBOX 久的，hc read 看一眼；没事就再等"] : []),
   ].join("\n") + "\n";
 }

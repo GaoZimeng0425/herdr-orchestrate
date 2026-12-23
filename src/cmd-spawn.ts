@@ -5,8 +5,9 @@ import { autoReviewed } from "./auto-review";
 import { branchFrom, dropBranch, missingFrom, partsFor, reviewBase, type Part } from "./base";
 import { acceptanceItems } from "./brief";
 import { parseEffort, resolveRole } from "./config";
-import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, loadPlan, loadUnits, need, repoRoot, skillsAt, unitsText } from "./context";
+import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, loadPlan, loadUnits, need, repoRoot, skillsAt, stopLine, unitsText } from "./context";
 import { admit } from "./gate";
+import { hasExited } from "./gone";
 import { unitRow } from "./ledger";
 import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
 import { buildMessage } from "./message";
@@ -165,6 +166,8 @@ function prepare(args: Args, phase: "spawn" | "deliver") {
 export function cmdSpawn(args: Args): void {
   const p = prepare(args, "spawn");
   const { state: state0, prevTask, place } = p;
+  const stop = stopLine(p.repo, p.runName);
+  if (stop && !p.bool.has("despite-stop")) throw new Exit(1, `standing.md 顶上写着「${stop}」，不起新的 worker。原因修好了就删掉那一行；这个 worker 就是派去修这个原因的，带 --despite-stop`);
   // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
   const sameRole = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
   const whole = p.task === FINAL && state0.final !== undefined;
@@ -186,9 +189,11 @@ export function cmdSpawn(args: Args): void {
   // 按评审校验的角色记下被评提交的 tree，orch result 用它认出「修了又绕回原样」。提交本身 prepare 里已经查实了；
   // 放在建 worktree 之前：取不到就直接报错，不留下一个空 worktree
   const tree = p.review ? reviewedTree(place, p.review.sha) : undefined;
+  const last = currentWorkers(prevTask).findLast((w) => w.role === p.roleName);
+  const died = last !== undefined && last.owes !== undefined && !last.closed && !last.cut && hasExited(last.address);
   const { retry, fresh } = admit(p.repo, p.runName, p.cfg, {
     task: p.task, role: p.roleName, machine: place.machine, review: isReview(p.role), readOnly: p.role.read_only,
-    retry: p.bool.has("retry"), allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,
+    retry: p.bool.has("retry"), died, allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,
   });
   // 旧账本的状态和结论是手工记的，不照它接
   const branch = fill(p.cfg.defaults.branch, vars);

@@ -1,10 +1,9 @@
 import { Exit, fullShaAt } from "./context";
+import { hasExited } from "./gone";
 import { unitRow } from "./ledger";
 import { FINAL } from "./plan";
-import { readiness, type TerminalInfo } from "./ready";
 import { runAt, type Place } from "./remote";
 import type { RunState, Worker } from "./state";
-import { run } from "./sys";
 
 // 评审直接用实现者的目录：装好的依赖、.env、编译缓存都在，不用再装一遍。代价是同一时间只能有一个人在里面动手。
 
@@ -26,11 +25,7 @@ export function sharedDir(place: Place, s: RunState, units: string, task: string
 
 /** 正在这个目录里评审的人。已经退出的不算；查不到状态的算，它可能还活着。 */
 export function reviewingIn(s: RunState, task: string, dir: string, machine: string | undefined): Worker | undefined {
-  return s.tasks[task]?.workers.find((w) => {
-    if (w.mode !== "task" || w.worktree !== dir || w.machine !== machine || w.closed || w.owes === undefined) return false;
-    const got = run(["hc", "get", "--json", w.address]);
-    return got.code !== 3 && !(got.code === 0 && readiness(JSON.parse(got.out) as TerminalInfo) === "exited");
-  });
+  return s.tasks[task]?.workers.find((w) => w.mode === "task" && w.worktree === dir && w.machine === machine && !w.closed && w.owes !== undefined && !hasExited(w.address));
 }
 
 /** 有人在里面评审时，改代码的不能进去：评审看到的代码会变，结论也会作废。 */

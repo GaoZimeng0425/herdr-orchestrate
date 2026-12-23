@@ -53,6 +53,12 @@ export const unitsText = (repo: string, runName: string): string => {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 };
 
+/** standing.md 顶上的 STOP 那一行；没有就是空。 */
+export function stopLine(repo: string, runName: string): string | undefined {
+  const path = `${storeDir(repo, runName)}/standing.md`;
+  return existsSync(path) ? /^\s*(STOP:.*)/.exec(readFileSync(path, "utf8"))?.[1]?.trim() : undefined;
+}
+
 export const loadUnits = (repo: string, runName: string): Unit[] => parseUnits(unitsText(repo, runName));
 
 /** 把提交号在这里写成全长；不是这台仓库里的提交返回 undefined。end-of-options：提交号出自模型，不能被当成选项。 */

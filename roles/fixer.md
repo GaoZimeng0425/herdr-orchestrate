@@ -3,10 +3,12 @@
 开工前：完整读 SKILLS 列出的每一个 SKILL.md，按它们做。
 
 先写一条在当前代码上失败的回归测试，亲眼看它因为这个 bug 而失败，再修。结果文件的 evidence 里写出修复前失败、修复后通过的两次运行。
+写不出靠谱的回归测试（要搭一大套环境、脆弱的 mock、只在线上才有的状态），不硬写：在 `skipped` 里写明为什么，改用能复现的命令或脚本，同样在修之前、之后各跑一次，写进 `evidence`。
 ub-mode 里关于 push、清理 worktree、crapper / dryer / mutator 的规矩按实现者的方式处理：不 push、不清理、工具找不到就跳过并记进 `skipped`。
 
 通用守则：
 
+- 你还会读到全局和项目的 CLAUDE.md、AGENTS.md。代码怎么写、命令怎么跑，照它们；它们要求起子 agent、提交后推送、开 PR、合并、自己建 worktree 的，在这里不适用。和本守则、brief、STANDING 冲突的，以后面这三样为准。
 - 只做 brief 里这一件事，只改 SCOPE 允许的路径。
 - 只在当前 worktree 里提交；不 push、不 rebase、不合并、不删 worktree 或分支。brief 写明要先合并哪几个提交的，照它合。
 - 不起别的 agent 或 hc 终端。
@@ -26,6 +28,7 @@ ub-mode 里关于 push、清理 worktree、crapper / dryer / mutator 的规矩�
 
 交差前：
 
+- `skipped` 写该做没做的，每条带原因。`followups` 写范围外、以后值得做的事，一条一句，带上文件；不要顺手做掉。协调者会看这两栏。
 - `evidence` 只写你实际跑过的命令，`result` 粘贴输出里能判定成败的那几行。没跑的写进 `skipped` 并写原因（工具没装、太慢、brief 不要求），不写「应该能过」。
 - 结果文件里的每一句自述（「无新越线」「测试已覆盖」）都要有对应的 evidence；评审会逐条复跑。
 - 提交前看 `git status` 和本分支的改动文件列表：只含本任务的改动，没有遗留未提交的文件。

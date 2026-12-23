@@ -159,6 +159,36 @@ test("with nobody working the wait does not hang", () => {
   expect(r.out).toContain("没有在干活的");
 });
 
+test("a worker that stopped but may go on by itself is waited for the second time", () => {
+  build();
+  older();
+  world({ t91: { state: "live", turn: 2, status: { state: "idle" } } });
+  expect(wait("20").out).toContain("要处理：");
+  // 用量恢复，它接着做完了；成功了不发消息
+  world({ t91: { state: "live", turn: 2, status: { state: "idle" } } }, [NEWS, `printf '{"task":"A","role":"implementer","outcome":"succeeded"}' > '${rig.repo}/.orch/r/results/A-implementer-1.json'; ${NEWS}`]);
+  expect(wait("20").out).toContain("orch result r A implementer");
+});
+
+test("one that will not come back by itself does not keep the wait open", () => {
+  build();
+  older();
+  world({ t91: { state: "finished", turn: 1, exit_code: 1 } });
+  wait("20");
+  const began = Date.now();
+  expect(wait("30").out).toContain("没有在干活的");
+  expect(Date.now() - began).toBeLessThan(20_000);
+});
+
+test("a task that never went out is not shown as being worked on", () => {
+  build();
+  older();
+  rig.editRun((s) => JSON.parse(JSON.stringify(s), (k, v) => (k === "delivered" ? false : v)));
+  world({ t91: { state: "live", turn: 1, status: {} } });
+  const { out } = wait("1");
+  expect(out).toContain("orch deliver r A implementer");
+  expect(out).not.toContain("还在干");
+});
+
 test("an old ledger is pointed at hc wait", () => {
   rig.editRun(({ tracked: _, ...s }) => s);
   expect(wait().err).toContain("hc wait --children any");

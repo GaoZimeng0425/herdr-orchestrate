@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { acceptanceItems } from "./brief";
 import type { Config, Role } from "./config";
-import { HOME, SKILL_DIR, fullShaAt, isReview, loadPlan } from "./context";
+import { HOME, SKILL_DIR, fullShaAt, isReview, loadPlan, stopLine } from "./context";
 import { unitRow } from "./ledger";
 import { placeFor, runAt } from "./remote";
 import { resultName } from "./results";
@@ -24,6 +24,9 @@ export interface ReviewJob {
   readonly attempt: number;
   /** 实现者自己定的小决定有几条 */
   readonly deviations: number;
+  /** 它说跳过了的，和范围外的后续建议。没有别的步骤会看，起评审时说给协调者 */
+  readonly skipped: readonly string[];
+  readonly followups: readonly string[];
   readonly title: string;
   readonly branch: string;
   readonly verify: string;
@@ -43,6 +46,8 @@ export const orchChild = (repo: string, ...args: string[]) => run([process.execP
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const list = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
 
+const said = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").trim();
+
 /** 这个角色交了结果，orch wait 会不会自己接着起评审。具体到某一份结果还要看 reviewJob。 */
 export const autoReviewed = (s: RunState, role: Role): boolean => Boolean(s.tracked && s.planned) && (s.mode === "auto" || s.mode === "bypass") && !role.read_only && !isReview(role);
 
@@ -56,7 +61,8 @@ export function reviewJob(cfg: Config, s: RunState, units: string, task: string,
   if (result === undefined || resultProblem(result, task) || result.outcome !== "succeeded") return undefined;
 
   if (!["running", "fixing"].includes(row.state ?? "")) return `任务已经是 ${row.state}。它又提交了东西的话，对最新的提交重新起评审`;
-  if (/^\s*STOP:/.test(readFileSync(`${dir}/standing.md`, "utf8"))) return "standing.md 顶上写着 STOP";
+  const stop = stopLine(s.repo, s.run);
+  if (stop) return `standing.md 顶上写着「${stop}」`;
   if (list(result.questions).length > 0) return "它留了问题在 questions 里";
   const reviewer = onlyReviewer(cfg);
   if (typeof reviewer === "number") return `配置里有 ${reviewer} 个 result = "review" 的角色，不知道该起哪个`;
@@ -79,7 +85,7 @@ export function reviewJob(cfg: Config, s: RunState, units: string, task: string,
     if (left.code !== 0 || left.out !== "") return `${w.worktree} 里有没提交的改动，或者读不了`;
   }
   return {
-    task, from: w, role: reviewer, sha: head, branch, taskBrief, deviations: list(result.deviations).length, title: row.title ?? "",
+    task, from: w, role: reviewer, sha: head, branch, taskBrief, deviations: list(result.deviations).length, skipped: list(result.skipped).map(said), followups: list(result.followups).map(said), title: row.title ?? "",
     attempt: (s.tasks[task]?.workers.filter((x) => x.role === reviewer).length ?? 0) + 1,
     verify: loadPlan(s.repo, s.run).tasks.find((t) => t.id === task)?.verify ?? "",
   };
@@ -102,7 +108,7 @@ function briefText(s: RunState, job: ReviewJob): string {
     `GOAL        评审任务 ${job.task}「${job.title}」的提交 ${job.sha}`,
     "SCOPE       只读，不改任何文件",
     `CONTEXT     分支 ${job.branch}`,
-    `            实现者的结果文件：${dir}/results/${resultName(job.task, job.from.role, job.from.attempt)}。它是自述，要自己核实；deviations 里的决定也要看合不合理`,
+    `            实现者的结果文件：${dir}/results/${resultName(job.task, job.from.role, job.from.attempt)}。它是自述，要自己核实；deviations 里的决定也要看合不合理，skipped 里跳过的要看影不影响验收点`,
     ...(before && existsSync(`${dir}/${before}`) ? [
       `            这是复审。上一轮评的是 ${last!.sha}，结果在 ${dir}/${before}`,
       `            先逐条核对上一轮的 blocker 和 major 修好没有，再看修复带进来的改动：git diff ${last!.sha} ${job.sha}`,
@@ -129,5 +135,8 @@ export function startReview(s: RunState, job: ReviewJob): { readonly started: bo
   return { started: true, line: [
     `${job.task} 实现完了，评审 #${job.attempt} ${spawned.code === 0 ? "在评" : "起来了，但任务还没送到，要评的是"} ${job.sha.slice(0, 12)}（实现者的结果 results/${resultName(job.task, job.from.role, job.from.attempt)}${job.deviations > 0 ? `，它自己定了 ${job.deviations} 件事，见 deviations` : ""}）`,
     ...(read.code !== 0 ? [`但实现者的结果没记上账：${read.err}`] : []),
-  ].join("；") };
+  ].join("；") + [
+    ...job.skipped.map((x) => `\n    跳过了：${x}`),
+    ...job.followups.map((x) => `\n    后续建议（范围外，抄进 followups.md）：${x}`),
+  ].join("") };
 }

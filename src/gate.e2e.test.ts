@@ -132,6 +132,38 @@ test("the last allowed failure stops the task until the user wants it again", ()
   expect(rig.unit("A")?.attempts).toBe("0");
 });
 
+const gone = (address: string) => rig.stub("hc", `[ "$1 $3" = "get ${address}" ] && exit 3\n${rig.liveHc()}`);
+
+test("a worker that ended without a result counts as a failure, one cut off with its coordinator does not", () => {
+  config("max_attempts = 3");
+  build("A");
+  gone("t91");
+  expect(build("A").code).toBe(0);
+  expect(rig.unit("A")?.attempts).toBe("1");
+  // 协调者换了终端，原来的 worker 跟着没了
+  rig.stub("herdr-app", `[ "$1" = ls ] && echo '{"spaces":[{"id":"sp1","tabs":[{"id":"tb1","name":"x","terminals":[{"terminal":"t7","pane":"p1"}]}]}]}'; exit 0`);
+  expect(rig.sh(["env", "HC_TERMINAL_ID=t7", rig.orchPath, "init", "r"]).err).toBe("");
+  gone("t92");
+  expect(build("A").code).toBe(0);
+  expect(rig.unit("A")?.attempts).toBe("1");
+});
+
+test("one that is still there and is replaced on purpose does not count", () => {
+  build("A");
+  expect(build("A").code).toBe(0);
+  expect(rig.unit("A")?.attempts).toBe("0");
+});
+
+test("STOP keeps new workers from starting, except the one sent to fix the cause", () => {
+  rig.put(".orch/r/standing.md", "STOP: 环境坏了\n1. 不 push\n");
+  expect(build("A").err).toContain("STOP: 环境坏了");
+  expect(rig.unit("A")?.state).toBe("ready");
+  expect(rig.orch("ready", "r").out).toContain("STOP: 环境坏了");
+  expect(build("A", "--despite-stop").code).toBe(0);
+  rig.put(".orch/r/standing.md", "1. 不 push\n");
+  expect(rig.orch("ready", "r").out).not.toContain("STOP");
+});
+
 test("a worker that reported failure counts even when nobody says --retry", () => {
   config("max_attempts = 2");
   expect(build("A").code).toBe(0);

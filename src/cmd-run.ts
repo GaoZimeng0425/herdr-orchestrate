@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import type { Args } from "./args";
 import { mainLine } from "./base";
 import { resolveRole, resolveSkills, type Config } from "./config";
-import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, unitsText } from "./context";
+import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, stopLine, unitsText } from "./context";
 import { deciding, limitOf, occupied, startingIn, withStarting } from "./gate";
 import { LEDGER_HEADER } from "./ledger";
 import { replaceFile, withLock } from "./lock";
@@ -64,6 +64,10 @@ function runModeArg<T>(pick: () => T): T {
   }
 }
 
+/** 换了协调者：还没交结果的 worker 多半跟着原来的终端一起结束了，记下来，以后重派不算它失败。 */
+const cutOff = (tasks: RunState["tasks"]): RunState["tasks"] => Object.fromEntries(Object.entries(tasks).map(([id, t]) =>
+  [id, { ...t, workers: t.workers.map((w) => (w.owes === undefined || w.closed ? w : { ...w, cut: true })) }]));
+
 export function cmdInit(args: Args): void {
   const { pos, opt } = args;
   const runName = need(pos[0], "run 名");
@@ -92,7 +96,7 @@ export function cmdInit(args: Args): void {
     const now = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : undefined;
     // 只在建账本时记：再运行 init 时主线可能已经有这轮的代码了。旧账本不补，补了也是错的
     const start = now ? now.start : mainLine(placeFor(cfg, repo, HOME, undefined)).sha;
-    const next: RunState = { ...(start ? { start } : {}), ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now?.tasks ?? {} };
+    const next: RunState = { ...(start ? { start } : {}), ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now && now.coordinator !== coordinator ? cutOff(now.tasks) : now?.tasks ?? {} };
     saveState(next);
     return next;
   });
@@ -172,6 +176,7 @@ export function cmdReady(args: Args): void {
   const toDecide = deciders.filter((id) => !(id === FINAL && s.final));
   const finalWaits = toDecide.length < deciders.length;
   const stuck = units.flatMap((u) => { const next = nextStep(cfg, s, table, u.id); return next ? [`  ${u.id}（${u.state}）  ${next}`] : []; });
+  const stop = stopLine(repo, runName);
   const can: string[] = [];
   const waits: string[] = [];
   const outside: string[] = [];
@@ -194,6 +199,7 @@ export function cmdReady(args: Args): void {
   process.stdout.write([
     `共 ${mine.length} 个任务：${counts.join("、")}。`,
     load,
+    ...(stop ? [`standing.md 顶上写着「${stop}」，现在不起新的。修好原因就删掉那一行。`] : []),
     ...(toDecide.length > 0 ? [`等确认的先处理，它们占着名额：${toDecide.join("、")}。`] : []),
     ...(finalWaits ? ["整体验证的评审等你确认。"] : []),
     ...(stuck.length > 0 ? ["等你动手，不做就一直占着名额：", ...stuck] : []),

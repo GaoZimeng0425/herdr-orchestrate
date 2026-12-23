@@ -53,6 +53,16 @@ test("finished work goes to review without the coordinator", () => {
   expect(reviewers()).toBe(1);
 });
 
+test("what was skipped or left for later is told to the coordinator", () => {
+  setup("auto");
+  handIn(commit(), { skipped: ["真机没跑：没有设备"], followups: ["登出也有同样的问题", { file: "a.ts", what: "重复" }] });
+  const { out } = wait();
+  expect(out).toContain("跳过了：真机没跑：没有设备");
+  expect(out).toContain("后续建议（范围外，抄进 followups.md）：登出也有同样的问题");
+  expect(out).toContain('{"file":"a.ts","what":"重复"}');
+  expect(rig.hcCalls()).toContain("skipped 里跳过的");
+});
+
 test("work handed in while another review is starting is reviewed as well", () => {
   expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
   const task = (id: string) => `[[tasks]]\nid = "${id}"\ntitle = "t"\nrole = "implementer"\ndeps = []\nfiles = ["${id}/"]\nverify = "true"\n`;

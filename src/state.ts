@@ -39,6 +39,8 @@ export interface Worker {
   readonly closed?: boolean;
   /** 欠着一份结果：从什么时候起（起了它，或者给它发了修复）。交上来、读过了就没有。orch wait 靠它认出「停了却没交」 */
   readonly owes?: number;
+  /** 协调者换了终端时它还欠着结果：之后退出多半是跟着原来的终端一起结束的，不算它失败 */
+  readonly cut?: boolean;
   /** orch wait 上次为它的什么情况叫醒过协调者；同一件事不叫第二次 */
   readonly told?: string;
   /** 发指令时已经摆在那儿的结果（指纹）：看过了，等的是改写以后的 */
@@ -149,7 +151,7 @@ export function updateState(repo: string, run: string, change: (s: RunState) => 
 
 /** 刚给它发了要做的：从现在起又欠一份结果，之前问的、叫醒过的都翻篇。 */
 export function owing(w: Worker): Worker {
-  const { told: _, recorded, ...rest } = w;
+  const { told: _, cut: ___, recorded, ...rest } = w;
   const { blocked: __, ...kept } = recorded ?? { hash: "" };
   return { ...rest, ...(recorded ? { recorded: kept } : {}), owes: Date.now() };
 }

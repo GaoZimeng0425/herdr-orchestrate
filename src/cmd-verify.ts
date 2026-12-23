@@ -4,15 +4,14 @@ import { onlyReviewer, orchChild } from "./auto-review";
 import { branchFrom, dropBranch, isAncestor, type Advice, type Part } from "./base";
 import type { Config } from "./config";
 import { Exit, HOME, fullShaAt, loadConfig, loadPlan, loadUnits, need, repoRoot, unitsText } from "./context";
+import { hasExited } from "./gone";
 import { lastVerdict } from "./ledger";
 import { TIMED_OUT } from "./limited";
 import { acceptanceItems } from "./brief";
 import { DONE_STATES, FINAL, parseUnits, type Plan, type Unit } from "./plan";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { contentAt, snapshotAt } from "./snapshot";
-import { readiness, type TerminalInfo } from "./ready";
 import { loadState, storeDir, updateState, type FinalState, type RunState, type Worker } from "./state";
-import { run } from "./sys";
 import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, landedWhole, mainApart, reviewOf, same, startOf, strayTasks, verifyingIn, wholeOf } from "./whole";
 
 // 整体验证：每个任务是在自己的分支上单独验过的，合在一起能不能用，要合起来再验一次。
@@ -194,9 +193,7 @@ function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: re
 function neverJudged(w: Worker): boolean {
   if (w.recorded?.failed || w.recorded?.conclusion === "blocked") return true;
   if (w.recorded && w.owes === undefined) return false;
-  if (w.closed) return true;
-  const got = run(["hc", "get", "--json", w.address]);
-  return got.code === 3 || (got.code === 0 && readiness(JSON.parse(got.out) as TerminalInfo) === "exited");
+  return w.closed === true || hasExited(w.address);
 }
 
 /** 这个提交、这些标准已经起过评审的，说现在到哪了；没起过返回空。 */

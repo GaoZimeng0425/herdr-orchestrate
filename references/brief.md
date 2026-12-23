@@ -17,7 +17,7 @@ FORBIDDEN   本任务特有的禁止事项（通用禁令已在角色守则里�
 SKILLS、结果文件位置、协调者地址、standing.md 全文由 `orch spawn` 自动附上，brief 里不写。本任务额外要读的 skill 用 `--skill <名>` 加。
 
 - **哪一栏填不出来，就不准起这个 worker**：说明这件活还没想清楚，先补清楚或拆小。
-- 按任务大小调整：一条命令的小活，压成一段话即可，但 GOAL、SCOPE、VERIFY、REPORT 不能少；要评审的再加 ACCEPTANCE。
+- 按任务大小调整：一条命令的小活，压成一段话即可，但 GOAL、SCOPE、VERIFY 不能少；要评审的再加 ACCEPTANCE。
 - ACCEPTANCE 一行一条、一条一个可检查的事实，别用分号把几件事塞进一行。`orch spawn` 起评审时按行切出验收点附给 reviewer：行首的 `-`、`1.` 会被去掉，比上一条缩进更深的行算上一条的续行。
 - brief 存到 `.orch/<run>/briefs/<task>-<attempt>.md`，`units.tsv` 记它的路径。
 - 重试不在旧 brief 上打补丁：写一份合并了新信息的新 brief，起新 worker。

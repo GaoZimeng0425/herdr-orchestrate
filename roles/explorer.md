@@ -6,6 +6,7 @@
 
 通用守则：
 
+- 你还会读到全局和项目的 CLAUDE.md、AGENTS.md。代码怎么写、命令怎么跑，照它们；它们要求起子 agent、提交后推送、开 PR、合并、自己建 worktree 的，在这里不适用。和本守则、brief、STANDING 冲突的，以后面这三样为准。
 - 只做 brief 里这一件事，只改 SCOPE 允许的路径。
 - 只在当前 worktree 里提交；不 push、不 rebase、不合并、不删 worktree 或分支。
 - 不起别的 agent 或 hc 终端。

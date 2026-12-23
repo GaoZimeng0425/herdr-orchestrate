@@ -7,13 +7,13 @@
 
 ## 重试
 
-按原因重试，重派时 `orch spawn` 带 `--retry`（`attempts` 加一），写一份新 brief（不在旧 brief 上打补丁）。只有失败后的重新派发才算重试：换角色、换阶段、修复轮都不带 `--retry`，否则正常推进的任务会被误熔断。上一个同角色的 worker 自己报了失败（`outcome` 是 `failed`，并且用 `orch result` 读过）的，不带 `--retry` 也会算。来帮忙的只读角色（比如给实现任务查资料的调研）失败，不算这个任务失败。
+按原因重试，重派时 `orch spawn` 带 `--retry`（`attempts` 加一），写一份新 brief（不在旧 brief 上打补丁）。只有失败后的重新派发才算重试：换角色、换阶段、修复轮都不带 `--retry`，否则正常推进的任务会被误熔断。上一个同角色的 worker 自己报了失败（`outcome` 是 `failed`，并且用 `orch result` 读过）的，或者没交结果就退出了的，不带 `--retry` 也会算；换了会话接手、跟着原来的终端一起结束的不算。来帮忙的只读角色（比如给实现任务查资料的调研）失败，不算这个任务失败。
 
 | 原因 | 做法 |
 |---|---|
 | 范围太大、上下文用完 | 拆小再起 |
 | 网络抖动、启动失败 | 原样重试 |
-| 用量到顶（屏幕上有 `Usage limit reached`、`Continuing automatically`）、登录失效（`Not logged in`、`invalid_api_key`）、模型名不存在 | **不重试**。重起的 worker 用同一个账号、同一份配置，一样失败，还白烧一次 `attempts`。用量到顶：worker 还停在那儿等恢复的，不要关掉它，也不要重起，否则两个人做同一件事；已经退出的，等过了屏幕上的恢复时间再补位。告诉用户恢复时间；好几个任务都这样时在 `standing.md` 顶部写 `STOP:`，恢复后删掉再补位。模型名不存在就改 roles.toml 里该角色的 `model` 再起 |
+| 用量到顶（屏幕上有 `Usage limit reached`、`Continuing automatically`）、登录失效（`Not logged in`、`invalid_api_key`）、模型名不存在 | **不重试**。重起的 worker 用同一个账号、同一份配置，一样失败，还白烧一次 `attempts`。用量到顶：worker 还停在那儿等恢复的，不要关掉它，也不要重起，否则两个人做同一件事，接着运行 `orch wait` 等它恢复；已经退出的，等过了屏幕上的恢复时间再补位。告诉用户恢复时间；好几个任务都这样时在 `standing.md` 顶部写 `STOP:`，恢复后删掉再补位。模型名不存在就改 roles.toml 里该角色的 `model` 再起 |
 | 工具报错 | 换模型或换 agent 重试（改该角色的 `model` / `command`，见 roles.toml 文件头） |
 | 原因不明 | 重试一次 |
 
@@ -30,7 +30,7 @@
 
 ## 停止线
 
-继续起 worker 只会产出垃圾时（上游产出有误、验收标准有问题、环境坏了），在 `standing.md` 最上面加一行 `STOP: <原因>`，不再补位，让在跑的做完，修好原因后删掉这一行。
+继续起 worker 只会产出垃圾时（上游产出有误、验收标准有问题、环境坏了），在 `standing.md` 最上面加一行 `STOP: <原因>`，不再补位，让在跑的做完，修好原因后删掉这一行。这行在的时候，`orch spawn` 一律拒绝，`orch wait` 也不自动起评审；派人去修这个原因的，带 `--despite-stop`。
 
 ## 什么问用户
 

@@ -73,6 +73,8 @@ export interface Ask {
   readonly review: boolean;
   readonly readOnly: boolean;
   readonly retry: boolean;
+  /** 上一个同角色的没交结果就退出了 */
+  readonly died: boolean;
   readonly allowOverlap: boolean;
   /** 起之前看到这个任务有几个同角色的 worker：拿到锁时多了，就是另一个命令刚起过 */
   readonly seen: number;
@@ -98,7 +100,7 @@ function checkPlan(run: string, plan: Plan, s: RunState, units: readonly Unit[],
   throw new Exit(1, `任务 ${a.task} 现在不能起，${r.why}。orch ready ${run} 看现在能起哪些${files ? "；确认要同时改，带 --allow-overlap" : ""}`);
 }
 
-/** 失败到了次数就熔断。返回这次算不算失败后的重派：带了 --retry，或者上一个同角色的 worker 自己报了失败。 */
+/** 失败到了次数就熔断。返回这次算不算失败后的重派：带了 --retry，或者上一个同角色的 worker 自己报了失败、没交结果就退出了。 */
 function checkFailures(run: string, cfg: Config, s: RunState, row: UnitRow | undefined, a: Ask, helper: boolean): boolean {
   if (row?.state === "failed" || row?.state === "abandoned") {
     throw new Exit(1, `任务 ${a.task} 已经记成 ${row.state}，不再起 worker。用户明确说要重开，才运行 orch mark ${run} ${a.task} ready（失败次数清零），再来起`);
@@ -106,7 +108,7 @@ function checkFailures(run: string, cfg: Config, s: RunState, row: UnitRow | und
   // 来帮忙的失败了，不是这个任务失败；还没起过的（包括刚重开的）谈不上重派
   if (helper || !row || !BUSY_STATES.includes(row.state ?? "")) return false;
   const reported = currentWorkers(s.tasks[a.task]).findLast((w) => w.role === a.role)?.recorded?.failed ?? false;
-  if (!a.retry && !reported) return false;
+  if (!a.retry && !reported && !a.died) return false;
   const failures = (Number(row.attempts) || 0) + 1;
   if (failures >= cfg.defaults.max_attempts) {
     throw new Exit(1, `任务 ${a.task} 已经失败 ${failures} 次，到了 max_attempts，不再重派。运行 orch mark ${run} ${a.task} failed，告诉用户原因，绕开它重新规划其余任务`);

@@ -17,7 +17,7 @@ const USAGE = `orch：编排模式的固定步骤
   orch mode <run> <plan|auto|bypass>            中途换级别
   orch plan <run>                               校验 .orch/<run>/plan.toml，把新任务追加进 units.tsv；有问题时一次列全
   orch ready <run>                              各状态有几个任务、现在能起哪些、哪些在等谁（依赖没到 verified，或在跑的任务在改同一批文件）
-  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>] [--allow-overlap] [--retry]
+  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>] [--allow-overlap] [--retry] [--despite-stop]
                                                 建 worktree、起 worker、命名、等就绪、发任务；--model / --effort 只换这一个 worker；
                                                 result = "review" 的角色必须带 --sha 和 --task-brief：任务 brief 的验收点由 orch 抽出来附给 worker；
                                                 按计划拦：依赖没到 verified、或在跑的任务在改同一批文件就不起（后者只拦会改文件的角色，带 --allow-overlap 放行）；
@@ -60,7 +60,7 @@ const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly sp
   mode: { run: cmdMode, spec: { pos: 2 } },
   plan: { run: cmdPlan, spec: { pos: 1 } },
   ready: { run: cmdReady, spec: { pos: 1 } },
-  spawn: { run: cmdSpawn, spec: { pos: 3, opts: ["brief", "title", "base", "sha", "task-brief", "skill", "on", "model", "effort"], bools: ["allow-overlap", "retry"] } },
+  spawn: { run: cmdSpawn, spec: { pos: 3, opts: ["brief", "title", "base", "sha", "task-brief", "skill", "on", "model", "effort"], bools: ["allow-overlap", "retry", "despite-stop"] } },
   deliver: { run: cmdDeliver, spec: { pos: 3, opts: ["brief", "skill", "on"] } },
   stage: { run: cmdStage, spec: { pos: 3 } },
   result: { run: cmdResult, spec: { pos: 3 } },

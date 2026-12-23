@@ -46,6 +46,7 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
   - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研）不受这一道拦。
   - 那台的名额满了（`max_parallel`）：报错里列了占着的任务，等其中一个到 verified。名额对新编排生效，旧账本（升级前建的）照旧自己数。
+  - `standing.md` 顶上有 `STOP`：见 failure.md 的「停止线」。
   - 失败到了 `max_attempts`，或任务已经是 `failed` / `abandoned`：见 failure.md 的「重试」。
   - 另一个 `orch` 命令刚给这个任务起了同一个角色：不用再起。
   - `result = "review"` 的角色（评审）：缺 `--sha` 或 `--task-brief` 是 64；`--sha` 不是那台仓库里的提交、任务 brief 的 ACCEPTANCE 栏切不出验收点是 1。这些都起不了评审。
