@@ -181,6 +181,8 @@ test("work handed in after the task was verified is not reviewed by itself, and 
   handIn(sha);
   wait();
   verdict(1, sha, []);
+  // 它还没停下，所以没被关掉
+  hc(`if [ "$1" = get ]; then echo '{"state":"live","status":{"state":"working"}}'; exit 0; fi`);
   rig.orch("result", "r", "A", "reviewer");
   rig.orch("tell", "r", "A", "implementer", "--text", "rebase");
   handIn(commit());

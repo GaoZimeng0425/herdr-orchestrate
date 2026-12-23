@@ -5,8 +5,8 @@ import { json, run } from "./sys";
 
 // Herdr 窗口：找空间、改 tab 和 pane 的名字。窗口只是给人看的，账本不靠它。
 
-export interface LsTab { id: string; name: string; terminals: { terminal: string; pane: string }[] }
-export interface LsSpace { id: string; tabs: LsTab[] }
+export interface LsTab { id: string; name: string; active?: boolean; terminals: { terminal: string; pane: string }[] }
+export interface LsSpace { id: string; active?: boolean; tabs: LsTab[] }
 
 export function findHome(terminal: string): { space: string; tab: string } {
   const ls = json<{ spaces: LsSpace[] }>(["herdr-app", "ls"]);

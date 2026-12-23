@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { Args } from "./args";
 import { reviewJob, startReview } from "./auto-review";
+import { closeFinished } from "./close";
 import { Exit, loadConfig, need, repoRoot, unitsText } from "./context";
 import { unitRow } from "./ledger";
 import { readiness, type TerminalInfo } from "./ready";
@@ -88,7 +89,7 @@ function look(run_: string, dir: string, task: string, w: Worker): readonly Seen
 /** 每个角色最近起的那个。已经有结局的任务，只看还欠着结果的（比如 verified 以后又让它 rebase）。 */
 function scan(s: RunState, units: string, dir: string): readonly Seen[] {
   return Object.entries(s.tasks)
-    .flatMap(([id, t]) => latestOf(currentWorkers(t)).filter((w) => w.owes !== undefined || !CLOSED.includes(unitRow(units, id)?.state ?? "")).flatMap((w) => look(s.run, dir, id, w)));
+    .flatMap(([id, t]) => latestOf(currentWorkers(t)).filter((w) => !w.closed).filter((w) => w.owes !== undefined || !CLOSED.includes(unitRow(units, id)?.state ?? "")).flatMap((w) => look(s.run, dir, id, w)));
 }
 
 interface HcWait { readonly reason?: string }
@@ -173,6 +174,8 @@ export function cmdWait(args: Args): void {
       process.stdout.write(report(seen, fresh, why === "message", busy, handled));
       return;
     }
+    // 上次看还在收尾的，这会儿多半停下了
+    closeFinished(repo, runName);
     const began = Date.now();
     const soon = seen.flatMap((x) => (x.recheck === undefined ? [] : [Math.ceil(x.recheck / 1000)]));
     why = hcWait(Math.min(left, LAP_SECONDS, ...soon));

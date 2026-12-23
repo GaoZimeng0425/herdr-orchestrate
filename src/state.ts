@@ -34,6 +34,8 @@ export interface Worker {
   readonly recorded?: { readonly hash: string; readonly conclusion?: string; /** 它自己报了失败 */ readonly failed?: boolean; /** 它停下来问了，在等答复 */ readonly blocked?: boolean; /** 要修的被协调者驳回了（orch accept），以后发修复不再带上 */ readonly waived?: boolean };
   /** 成功了不发消息，只写结果文件：orch wait 自己会看到并起评审，发消息只会白叫醒协调者一次 */
   readonly quiet?: boolean;
+  /** 活干完了，终端已经关掉，见 close.ts */
+  readonly closed?: boolean;
   /** 欠着一份结果：从什么时候起（起了它，或者给它发了修复）。交上来、读过了就没有。orch wait 靠它认出「停了却没交」 */
   readonly owes?: number;
   /** orch wait 上次为它的什么情况叫醒过协调者；同一件事不叫第二次 */

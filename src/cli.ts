@@ -4,7 +4,8 @@ import { cmdAccept, cmdMark, cmdResult } from "./cmd-result";
 import { cmdClean, cmdConfig, cmdInit, cmdMode, cmdPlan, cmdReady, cmdStage } from "./cmd-run";
 import { cmdDeliver, cmdSpawn } from "./cmd-spawn";
 import { cmdWait } from "./cmd-wait";
-import { Exit } from "./context";
+import { closeFinished } from "./close";
+import { Exit, repoRoot } from "./context";
 import { workerRefusal } from "./ready";
 
 const USAGE = `orch：编排模式的固定步骤
@@ -43,7 +44,9 @@ const USAGE = `orch：编排模式的固定步骤
   orch accept <run> <task> --reason <依据>      orch 不敢自己判通过的（补验完的、只做了类型检查的、评审标错了的、调研），由你确认成 verified
   orch mark <run> <task> <landed|failed|abandoned|fixing|ready>
                                                 已合并 / 熔断 / 放弃 / 改判成要修 / 用户要重开熔断或放弃了的（attempts 清零），记进 units.tsv
-  orch clean <run> [--dry-run]                  关 worker、删干净的 worktree
+                                                （spawn、result、accept、mark、wait 之后，活干完的 worker 会自动关掉：评审、来帮忙的调研交了并读过，
+                                                其余的到任务 verified 或有了别的结局，或者已经换人接手；分支和 worktree 留着，屏幕还能 hc read）
+  orch clean <run> [--dry-run]                  关掉剩下的 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
         5 在 worker 里运行（worker 不向下派工）；6 修复在打转，或评审到了轮数上限；64 参数错误`;
@@ -75,8 +78,28 @@ export function main(argv: readonly string[], env: Record<string, string | undef
   const [cmd, ...rest] = argv;
   const command = cmd ? COMMANDS[cmd] : undefined;
   if (!command) { process.stdout.write(USAGE + "\n"); return cmd && cmd !== "help" && cmd !== "--help" ? 64 : 0; }
+  const code = attempt(cmd!, () => command.run(parseArgs(rest, command.spec)));
+  if (code !== 64 && CLOSES.includes(cmd!)) sweep(cmd!, rest, code === 0);
+  return code;
+}
+
+/** 这些命令之后可能有 worker 的活干完了。命令本身报了错也要看：评审要修又在打转时退出码是 6，评审者一样干完了。 */
+const CLOSES = ["spawn", "result", "accept", "mark", "wait"];
+
+/** 关不成不影响命令的结果，下一条命令会再试。spawn 的输出是给程序读的 JSON，不往里加话。 */
+function sweep(cmd: string, rest: readonly string[], ok: boolean): void {
   try {
-    command.run(parseArgs(rest, command.spec));
+    const closed = closeFinished(repoRoot(), parseArgs(rest, COMMANDS[cmd]!.spec).pos[0]!);
+    if (closed.length > 0 && cmd !== "spawn") process.stdout.write(`活干完了，已经关掉：${closed.join("、")}\n`);
+  } catch (e) {
+    // 命令自己已经报了错（比如没有这个编排），不再跟着报一遍
+    if (ok) process.stderr.write(`orch ${cmd}: 关掉干完活的 worker 没成，下次再试：${e instanceof Error ? e.message : String(e)}\n`);
+  }
+}
+
+function attempt(cmd: string, body: () => void): number {
+  try {
+    body();
     return 0;
   } catch (e) {
     process.stderr.write(`orch ${cmd}: ${e instanceof Error ? e.message : String(e)}\n`);

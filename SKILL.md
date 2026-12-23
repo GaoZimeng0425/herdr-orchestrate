@@ -62,6 +62,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
    - 调研回来：没有评审这一步，抽查出处后 `orch accept`。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，按当前级别处理（modes.md）：plan 一律转给用户，auto 推不出才问，bypass 自己答并记下。**不替用户确认任何对外或不可逆的事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
+   - 活干完的 worker 由 orch 自动关掉，输出里会写「已经关掉」，不用你管：评审和来帮忙的调研是交了并读过，实现者是任务到了 verified 或有了别的结局、或者已经换人接手。关掉的不能再发消息，还有要做的就起一个新的。
 4. 合并了、熔断了、放弃了，用 `orch mark <run> <task> landed|failed|abandoned` 记（改判成要修是 `fixing`；用户明确说要重开熔断或放弃了的，是 `ready`）。tab 名跟着状态自动改；想显示别的阶段用 `orch stage`。
 5. 一个事件处理完，用一行告诉用户：计数、变化、待拍板事项。级别只决定要不要等用户回话，不决定说不说。
 
@@ -76,7 +77,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 - `units.tsv` 里每个任务都到终态（landed / verified / failed / abandoned），每个起过的终端都有交代。
 - 清理 minor：全部任务 verified 后，`followups.md` 里有条目，就按任务分组派 implementer 一次修完（任务分支还在的在原分支上修，已合并的基于主线新开一个任务），每组只评一次。修不修：`standing.md` 写了「minor 必修」就必修；否则 plan 问用户，auto、bypass 自己判断值不值得，修与不修都列进汇报。
 - 在真实产物上核对完成条件（跑一遍测试、看分支），不靠 worker 的自述。
-- 清理：`orch clean <run>`。它关掉本次起的 worker、删掉干净的 worktree；有未提交改动的会列出来并退出码 1，这些拿去问用户。
+- 清理：`orch clean <run>`。它关掉还开着的 worker、删掉干净的 worktree；有未提交改动的会列出来并退出码 1，这些拿去问用户。
 - 向用户汇报：完成条件和计数、每个任务的结论与证据、放弃了什么及原因、待拍板事项、账本路径。
 
 ## 按需读取
