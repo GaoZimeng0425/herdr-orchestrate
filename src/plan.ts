@@ -204,7 +204,7 @@ export function overlaps(a: string, b: string): boolean {
   return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
-function sharedPaths(a: PlanTask, b: PlanTask): string[] {
+export function sharedPaths(a: PlanTask, b: PlanTask): string[] {
   return a.files.filter((p) => b.files.some((q) => overlaps(pathKey(p), pathKey(q))));
 }
 
@@ -213,7 +213,7 @@ function reaches(a: PlanTask, byId: ReadonlyMap<string, PlanTask>, b: string): b
   return a.deps.some((d) => d === b || (byId.has(d) ? reaches(byId.get(d)!, byId, b) : false));
 }
 
-/** 没有依赖关系、又改同一批文件的实现类任务：它们会一前一后跑，合并时不会撞。 */
+/** 没有依赖关系、又改同一批文件的实现类任务：它们会一前一后跑，后起的接在先做完的代码上（见 base.ts），合并时不会撞。 */
 export function overlapsIn(plan: Plan): { readonly a: string; readonly b: string; readonly paths: readonly string[] }[] {
   const byId = new Map(plan.tasks.map((t) => [t.id, t]));
   const writers = plan.tasks.filter((t) => plan.writers.has(t.id));

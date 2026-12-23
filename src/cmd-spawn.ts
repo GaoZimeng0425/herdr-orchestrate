@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { Args } from "./args";
+import { autoReviewed } from "./auto-review";
+import { branchFrom, dropBranch, missingFrom, partsFor, reviewBase, type Part } from "./base";
 import { acceptanceItems } from "./brief";
 import { parseEffort, resolveRole } from "./config";
-import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, need, repoRoot, skillsAt, unitsText } from "./context";
+import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, loadPlan, loadUnits, need, repoRoot, skillsAt, unitsText } from "./context";
 import { admit } from "./gate";
 import { unitRow } from "./ledger";
 import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
@@ -21,21 +23,35 @@ import { rename, tabAlive } from "./window";
 
 // 起 worker：过闸门、建 worktree、起终端、等就绪、发任务。
 
-function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined): void {
-  if (mode === "none") return;
+interface Made {
+  /** 新建的分支从哪个提交开始；沿用已有的目录或分支就没有 */
+  readonly base?: string;
+  /** 明写的 --base 里没有的前面的任务 */
+  readonly missing?: readonly Part[];
+}
+
+function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined, parts: () => ReturnType<typeof partsFor>): Made {
+  if (mode === "none") return {};
   const repo = place.repo;
   if (runAt(place, ["test", "-e", dir]).code === 0) {
     if (runAt(place, ["git", "-C", dir, "rev-parse", "--git-dir"]).code !== 0) throw new Exit(1, `目录已存在但不是 git worktree：${dir}`);
-    return;
+    return {};
   }
   if (mode === "detached") {
     mustAt(place, ["git", "-C", repo, "worktree", "add", "--detach", dir, need(sha, "--sha（评审要检出的 commit）")]);
-    return;
+    return {};
   }
   const branchExists = runAt(place, ["git", "-C", repo, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).code === 0;
-  mustAt(place, branchExists
-    ? ["git", "-C", repo, "worktree", "add", dir, branch]
-    : ["git", "-C", repo, "worktree", "add", dir, "-b", branch, ...(base ? [base] : [])]);
+  if (branchExists) {
+    mustAt(place, ["git", "-C", repo, "worktree", "add", dir, branch]);
+    return {};
+  }
+  const before = parts();
+  if (base) mustAt(place, ["git", "-C", repo, "worktree", "add", dir, "-b", branch, base]);
+  else branchFrom(place, dir, branch, before);
+  const start = mustAt(place, ["git", "-C", dir, "rev-parse", "HEAD"]);
+  const missing = base ? missingFrom(place, before, start) : [];
+  return { base: start, ...(missing.length > 0 ? { missing } : {}) };
 }
 
 const READY_TIMEOUT_MS = 90_000;
@@ -66,6 +82,8 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
     skills,
     brief: readFileSync(briefPath, "utf8"),
     acceptance: w.acceptance,
+    range: w.sha && w.base ? { base: w.base, sha: w.sha, apart: w.apart } : undefined,
+    quiet: w.quiet,
     reportPath: `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`,
     coordinator: replyAddress(s.coordinator, via),
     standing: readFileSync(`${storeDir(s.repo, s.run)}/standing.md`, "utf8"),
@@ -158,7 +176,40 @@ export function cmdSpawn(args: Args): void {
     task: p.task, role: p.roleName, machine: place.machine, review: isReview(p.role), readOnly: p.role.read_only,
     retry: p.bool.has("retry"), allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,
   });
-  makeWorktree(place, p.role.worktree, dir, fill(p.cfg.defaults.branch, vars), p.opt.base?.[0], p.opt.sha?.[0]);
+  // 旧账本的状态和结论是手工记的，不照它接
+  const branch = fill(p.cfg.defaults.branch, vars);
+  const made = makeWorktree(place, p.role.worktree, dir, branch, p.opt.base?.[0], p.opt.sha?.[0], () => (state0.tracked && state0.planned
+    ? partsFor(place, loadPlan(p.repo, p.runName), loadUnits(p.repo, p.runName), readFileSync(`${storeDir(p.repo, p.runName)}/ledger.tsv`, "utf8"), p.task)
+    : []));
+  try {
+    launch(p, { title, attempt, dir, branch, tree, retry, fresh, made });
+  } catch (e) {
+    // 没起成、没记进账本的，刚建的分支也撤掉：留着的话，下次起就沿用它，前面的任务后来改了也接不上
+    const recorded = loadState(p.repo, p.runName).tasks[p.task]?.workers.some((w) => w.role === p.roleName && w.attempt === attempt);
+    if (made.base && !recorded) dropBranch(place, dir, branch);
+    throw e;
+  }
+}
+
+interface Launch {
+  readonly title: string;
+  readonly attempt: number;
+  readonly dir: string;
+  readonly branch: string;
+  readonly tree: string | undefined;
+  readonly retry: boolean;
+  readonly fresh: boolean;
+  readonly made: Made;
+}
+
+/** 目录备好了：起终端、记账、发任务。 */
+function launch(p: ReturnType<typeof prepare>, l: Launch): void {
+  const { state: state0, prevTask, place } = p;
+  const { title, attempt, dir, tree, retry, fresh, made } = l;
+  // 换人接手、评审都沿用建分支时记的
+  const origin = prevTask?.workers.findLast((w) => w.base !== undefined && !w.sha);
+  const base = made.base ?? (origin?.base && p.review ? reviewBase(place, origin.base, p.review.sha) : origin?.base);
+  const apart = made.base ? made.missing?.filter((x): x is Required<Part> => x.sha !== undefined) : origin?.apart;
   // 只读角色的目录快照要在 worker 起来之前拍，它才是「起跑时的样子」
   const snapshot = p.role.read_only ? snapshotAt(place, dir) : undefined;
 
@@ -173,11 +224,11 @@ export function cmdSpawn(args: Args): void {
     "--label", `orch.run=${p.runName}`, "--label", `orch.task=${p.task}`, "--label", `orch.role=${p.roleName}`, "--", ...launchArgv(place.shell ?? (process.env.SHELL || "/bin/zsh"), p.role.command)]);
   const adopt = adoptIds(launched.address);
   const tab = liveTab ?? adopt.tab;
-  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(p.review ?? {}), brief: p.briefPath, ...(p.opt.skill ? { skills: p.opt.skill } : {}) };
+  const worker: Worker = { role: p.roleName, attempt, address: launched.address, worktree: dir, mode: p.role.worktree, delivered: false, machine: place.machine, ...(snapshot ? { snapshot } : {}), ...(tree ? { tree } : {}), ...(base ? { base } : {}), ...(apart?.length ? { apart } : {}), ...(autoReviewed(state0, p.role) ? { quiet: true } : {}), ...(p.review ?? {}), brief: p.briefPath, ...(p.opt.skill ? { skills: p.opt.skill } : {}) };
   try {
     recordSpawn(p.repo, p.runName, worker, {
       task: p.task, title, role: p.roleName, review: isReview(p.role), readOnly: p.role.read_only, brief: p.briefPath, retry, fresh,
-      branch: p.role.worktree === "branch" ? fill(p.cfg.defaults.branch, vars) : "",
+      branch: p.role.worktree === "branch" ? l.branch : "",
     }, tab);
   } catch (e) {
     // 没记下来的 worker 谁也看不见，重跑还会再起一个：关掉它。它还没收到任务，没有东西可丢
@@ -188,7 +239,7 @@ export function cmdSpawn(args: Args): void {
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
   rename("pane", adopt.pane, paneTitle(p.roleName, attempt));
   deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place.via);
-  process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true }) + "\n");
+  process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true, ...(made.missing ? { missingUpstream: made.missing.map((x) => x.name) } : {}) }) + "\n");
 }
 
 export function cmdDeliver(args: Args): void {

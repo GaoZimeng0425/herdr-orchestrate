@@ -73,7 +73,7 @@ function fixText(task: string, dir: string, w: Worker, sources: readonly Source[
     ...(items.length > 0 ? [`## 要修的\n\n${items.map((x, i) => `${i + 1}. ${x}`).join("\n")}`] : []),
     ...(note ? [`## 协调者补充（和上面不一致的，以这里为准）\n\n${note}`] : []),
     `## 怎么验\n\n${verify ? `${verify}\n\n` : ""}每一条都要有跑过的命令和输出，写进结果文件的 evidence。`,
-    `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新结果文件 ${dir}/results/${resultName(task, w.role, w.attempt)}，再运行 hc send ${reply} "${task} done: <一句话结论>"。`,
+    `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新结果文件 ${dir}/results/${resultName(task, w.role, w.attempt)}，${w.quiet ? "写好就停下，成功了不用发消息" : `再运行 hc send ${reply} "${task} done: <一句话结论>"`}。`,
     standingPart(dir),
   ].join("\n\n") + "\n";
 }

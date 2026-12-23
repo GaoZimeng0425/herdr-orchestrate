@@ -46,9 +46,9 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 循环，直到完成条件满足：
 
 1. **补位**：先 `orch ready <run>` 看各状态有几个、现在能起哪些（依赖到了 verified、没有在跑的任务在改同一批文件、没超过 `max_parallel`），把列出来的用 `orch spawn` 起起来（可以并行起，超出名额的它会拒绝，退出码 1，等有任务到 verified 再起）；配了另一台机器、同时要跑 ≥2 件时，分一部分 `--on <机器>` 过去，别全挤在本机，各机按自己的上限算（见 window.md）。退出码不是 0 时按 window.md 处理。编排中途加任务，写进 `plan.toml`，再跑一次 `orch plan <run>`。
-2. **等**：`orch wait <run>`（Bash 工具的 `timeout` 给 600000）。有事要处理它才返回，每条都带下一步的命令。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。到点返回只是例行检查，不是失败。
+2. **等**：`orch wait <run>`（Bash 工具的 `timeout` 给 600000）。有事要处理它才返回，每条都带下一步的命令。auto、bypass 级别下，实现者交了合格的结果，它自己起评审，返回时说一声「已经自动起了评审」，那些不用你管。一次工具调用只等一次，不放后台；返回后结束这次调用，看结果再决定。到点返回只是例行检查，不是失败。
 3. **处理每个事件**。状态和评审结论由 `orch` 记进 `units.tsv` 和 `ledger.tsv`（`spawn`、`result` 自动记，另有下面的 `accept`、`mark`），你不手改这两个文件：
-   - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功 → `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>`；任务 brief 的验收点由 orch 抽出来附给 reviewer。
+   - worker 回报完成：`orch result <run> <task> <role>` 读这个角色最新一轮的结果文件（以文件为准，消息只是通知；远程 worker 把文件写错了机器、或只读的评审和调研改了目录时，它会带提示以非 0 退出，先按提示处理）。实现类成功、`orch wait` 没替你起评审的（plan 级别，或者它写了没起的原因）→ 先解决那个原因，再 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>`；任务 brief 的验收点由 orch 抽出来附给 reviewer。
    - 评审回来：`orch result <run> <task> reviewer` 原样打出结果文件，后面跟 orch 判的结论，照它行动：
      - 退出码 1 → 提示里写明是哪种、怎么做：不合格的（验收点没逐条交代、发现没有证据、提交号对不上）打回重评，不裁定；格式不对的让它只改格式、不改结论地重写。
      - 要修 → `orch fix <run> <task>`：它把要修的条目写成文件，发给**原来的**实现者，不夹 minor；你要补充、或觉得哪条不用修，写进一个文件用 `--note` 带上。它拒绝时照提示办（等名额，或换人接手）。minor 按 `orch result` 列的行抄进 `followups.md`，留到收尾一次修。

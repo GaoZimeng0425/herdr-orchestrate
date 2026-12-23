@@ -31,7 +31,9 @@ reviewer 由 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <�
 
 `orch result` 读评审结果时逐条核对，缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出 1。照它打印的提示打回重评，不裁定。
 
-评审 brief 只写这次评审额外的事。CONTEXT 写被评审的分支和 SHA、实现者的结果文件路径、上一轮的发现（复审时）；ACCEPTANCE 写这次要重点看的。
+auto、bypass 级别下，实现者交了合格的结果，`orch wait` 自己写好评审 brief（`briefs/<task>-review-<n>-auto.md`：被评的提交、实现者的结果文件、验证命令，复审时还有上一轮的结果和两轮之间的 diff）并起评审。某一轮想让评审者额外看什么，事先写成 `briefs/<task>-review-<n>.md`（n 是第几次评审），它就用你写的。
+
+自己写的评审 brief 只写这次评审额外的事。CONTEXT 写被评审的分支和 SHA、实现者的结果文件路径、上一轮的发现（复审时）；ACCEPTANCE 写这次要重点看的。
 
 ## standing.md（常驻指令）
 

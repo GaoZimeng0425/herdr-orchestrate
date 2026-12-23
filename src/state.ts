@@ -22,12 +22,18 @@ export interface Worker {
   readonly snapshot?: Snapshot;
   /** 按评审校验的角色：这次要评的提交，全长 */
   readonly sha?: string;
+  /** 这个任务自己的改动从哪个提交算起：建分支那一刻的 HEAD。评审只看它之后的。不是 orch 建的分支就没有 */
+  readonly base?: string;
+  /** 起点里没带上、交代给 worker 自己合进来的（明写了 --base 时）。评审时这些不算它的改动 */
+  readonly apart?: readonly { readonly name: string; readonly sha: string }[];
   /** 被评提交的 tree；orch result 靠它认出「修了又绕回原样」 */
   readonly tree?: string;
   /** 起它时附上的验收点（任务 brief 的 ACCEPTANCE）。升级前起的 worker 没有这一项，它的结果内容就不查 */
   readonly acceptance?: readonly string[];
   /** orch result 上次记过账的那份结果：内容的指纹，和当时的结论。同一份再读不重复记 */
   readonly recorded?: { readonly hash: string; readonly conclusion?: string; /** 它自己报了失败 */ readonly failed?: boolean; /** 它停下来问了，在等答复 */ readonly blocked?: boolean; /** 要修的被协调者驳回了（orch accept），以后发修复不再带上 */ readonly waived?: boolean };
+  /** 成功了不发消息，只写结果文件：orch wait 自己会看到并起评审，发消息只会白叫醒协调者一次 */
+  readonly quiet?: boolean;
   /** 欠着一份结果：从什么时候起（起了它，或者给它发了修复）。交上来、读过了就没有。orch wait 靠它认出「停了却没交」 */
   readonly owes?: number;
   /** orch wait 上次为它的什么情况叫醒过协调者；同一件事不叫第二次 */

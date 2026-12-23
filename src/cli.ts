@@ -21,9 +21,11 @@ const USAGE = `orch：编排模式的固定步骤
                                                 按计划拦：依赖没到 verified、或在跑的任务在改同一批文件就不起（后者只拦会改文件的角色，带 --allow-overlap 放行）；
                                                 那台在途的任务到了 max_parallel 就不起新的（已经在途的任务起评审、换人修不受影响）；
                                                 失败到了 max_attempts、或任务已经记成 failed / abandoned 就不起；评审轮数到了 max_review_rounds 就拒绝再起；
+                                                第一次建分支时接在依赖的、改同一批文件又先做完的任务后面，合不拢就不起；--base 是你自己定起点；
                                                 起来以后把任务记成 running（评审是 review）；--retry 表示上次失败了重派，attempts 加一（上一个自己报了失败的，不带也算）
   orch deliver <run> <task> <role> [--brief <文件>]  对话框处理完后补发任务；brief 和 skill 默认用起它时的
   orch wait <run> [--timeout <秒>]              等到有事要处理才返回：谁交了结果、停了没交、卡住、出错、退出，各带下一步的命令；
+                                                auto / bypass 级别下，实现者交了合格的结果，它自己起评审再接着等；起不了的写明原因；
                                                 有发给你的消息、到点（默认 580 秒）、没有在干活的也返回
   orch stage <run> <task> <阶段|done|failed>     改 tab 名（done 时收起 tab）
   orch result <run> <task> <role>               读这个角色最新一轮的结果文件并核对格式；远程 worker 写错机器时指出来；

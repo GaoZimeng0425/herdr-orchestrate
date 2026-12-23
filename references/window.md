@@ -12,6 +12,18 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 
 `orch ready <run>` 列出现在能起哪些、哪些在等谁。它只读 `units.tsv` 的 state 和 `plan.toml`，不改任何东西；在跑的到了 `max_parallel`、依赖没到 verified、在跑的任务在改同一批文件，都写明原因。补位前先跑它。
 
+## 分支从哪开始
+
+第一次给一个任务建分支时，orch 按计划决定起点，不用你给 `--base`：
+
+- 它依赖的任务（包括依赖的依赖）、和它改同一批文件又已经 verified 的任务，代码还没合并，就接在它们**评审通过的那个提交**后面。不止一个就先合起来。
+- 其中有 landed 的，把仓库根当前的 HEAD 也算进来。合并在别处做的，先把主线拉下来；worker 起在另一台的，要拉的是那台的仓库。orch 看不出主线有没有拉到。
+- 都没有，从仓库根当前的 HEAD 开始。
+
+合起来有冲突：退出码 1，不起 worker，分支和目录都撤掉。照报错带 `--base` 再起一次，brief 里写明先合并哪几个、怎么取舍。明写了 `--base` 就照你写的来，输出的 `missingUpstream` 列出这个起点没带上的任务，不为空就在 brief 里交代。
+
+起点记在 `run.json`，起评审时附给评审者，让它只看这个任务自己的改动；分支后来 rebase 到更新的主线上了，就从新的主线算。worker 没起成的，刚建的分支和目录一起撤掉。升级前的账本不这样做，照旧从 HEAD 或 `--base` 开始。
+
 ## 起在另一台机器
 
 配了 `[machines.<名>]`（见 roles.toml 文件头）后，`--on <名>` 把 worker 起在那台：worktree、skill 路径都在那台解析，tab 开在那台的 Herdr 空间。
