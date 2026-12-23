@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fixFingerprint, judgeReview, resultProblem } from "./verdict";
+import { fixFingerprint, judgeReview, needsOwnTask, resultProblem } from "./verdict";
 
 // [策略:补测] 这个文件是实现之后补的，不是先红后绿。
 
@@ -128,5 +128,30 @@ describe("resultProblem", () => {
   test("an outcome outside the three is refused", () => {
     expect(resultProblem(review({ outcome: "done" }), "A")).toContain("outcome");
     expect(resultProblem("not even an object", "A")).toBe("结果文件不是一个 JSON 对象");
+  });
+});
+
+describe("needsOwnTask", () => {
+  const minor = (summary: string) => needsOwnTask({ severity: "minor", at: "", summary });
+
+  test("a serious problem an earlier task of this run brought in needs its own task", () => {
+    expect(minor("前面任务带来的（本来算 major）：登录失败返回 500")).toBe(true);
+    expect(minor("「前面任务带来的（本来算 blocker）：」启动就崩")).toBe(true);
+    expect(minor("前面任务带来的(本来算major): 登录失败返回 500")).toBe(true);
+  });
+
+  test("without a level it cannot be ruled out", () => {
+    expect(minor("前面任务带来的：登录失败返回 500")).toBe(true);
+    expect(minor("前面任务带来的：minor 版本号写错，启动就崩")).toBe(true);
+  });
+
+  test("small, old and ordinary ones do not", () => {
+    expect(minor("前面任务带来的（本来算 minor）：命名含糊")).toBe(false);
+    expect(minor("原来就有（本来算 major）：没处理空值")).toBe(false);
+    expect(minor("命名含糊，和前面任务带来的不一致")).toBe(false);
+  });
+
+  test("what already goes back to the implementer is not listed twice", () => {
+    expect(needsOwnTask({ severity: "major", at: "", summary: "前面任务带来的（本来算 major）：这次改动又抄了一份" })).toBe(false);
   });
 });

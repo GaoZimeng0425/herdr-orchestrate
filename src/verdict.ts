@@ -89,6 +89,13 @@ export function judgeReview(result: Record<string, unknown>): Review | string {
   return { judgement: "pass", why: "没有 blocker 和 major", ...lists };
 }
 
+/**
+ * 不挡这个任务、但要另派任务修的：这轮前面的任务带来的，本来算 blocker 或 major。开头怎么写见 roles/reviewer.md。
+ * 没写明本来算哪级的也算：漏掉一个严重的，比多看一眼贵。
+ */
+export const needsOwnTask = (f: Finding): boolean =>
+  f.severity === "minor" && /^「?前面任务带来的/.test(f.summary) && !/^「?前面任务带来的\s*[（(]\s*本来算\s*minor/i.test(f.summary);
+
 /** 要修的条目的指纹：位置和一句话，不看大小写和空白，不看顺序和措辞之外的证据。两轮指纹相同就是原地不动。 */
 export function fixFingerprint(review: Review): string {
   return review.fix.map((f) => `${f.at}|${f.summary}`.toLowerCase().replace(/\s+/g, " ")).sort().join("\n");

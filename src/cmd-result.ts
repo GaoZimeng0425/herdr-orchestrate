@@ -11,7 +11,7 @@ import { pickResult, resultName, writtenSince } from "./results";
 import { reviewProblems } from "./review";
 import { diffSnapshots, snapshotAt } from "./snapshot";
 import { loadState, storeDir, updateState, withWorker, type RunState, type Snapshot, type Worker } from "./state";
-import { judgeReview, resultProblem, type Judgement, type Review } from "./verdict";
+import { judgeReview, needsOwnTask, resultProblem, type Finding, type Judgement, type Review } from "./verdict";
 import { finalFixHint } from "./whole";
 import { showStage } from "./window";
 
@@ -205,13 +205,17 @@ function unverifiedLabel(n: number | undefined, acceptance: readonly string[]): 
 function printReview(review: Review, runName: string, task: string, file: string, acceptance: readonly string[], tracked: boolean, conclusion: Conclusion | undefined): void {
   const count = (sev: string) => [...review.fix, ...review.minor].filter((f) => f.severity === sev).length;
   const head: Record<Judgement, string> = { pass: "通过", fix: "要修", unverified: "有验收点没验", confirm: "待确认", blocked: "结论不算数", failed: "没评成" };
+  const own = review.minor.filter(needsOwnTask);
+  const copy = review.minor.filter((f) => !needsOwnTask(f));
+  const row = (f: Finding) => `  ${task}\t${f.at || "-"}\t${f.summary}\t${file}`;
   process.stdout.write([
     `--- orch 核对 ${file} ---`,
     `结论：${conclusion !== undefined && ["stale", "unchecked", "tainted"].includes(conclusion) ? `评审说${head[review.judgement]}，但先不算数` : head[review.judgement]}。${review.why}。${!tracked && ["pass", "confirm"].includes(review.judgement) ? `${review.judgement === "confirm" ? "没改行为的，" : ""}ledger.tsv 记结论，orch stage ${runName} ${task} done。` : ""}${!tracked && review.judgement === "fix" ? "把要修的（验证没过的，写 evidence 里的命令和输出）写成 fix 文件，用 hc send 发给原来的实现者，不夹 minor。" : ""}`,
     ...(count("blocker") + count("major") + count("minor") > 0 ? [`条数：blocker ${count("blocker")}、major ${count("major")}、minor ${count("minor")}`] : []),
     ...(review.fix.length > 0 ? ["要修的（证据见结果文件的 findings）：", ...review.fix.map((f) => `  [${f.severity}] ${f.at ? `${f.at} ` : ""}${f.summary}`)] : []),
     ...(review.unverified ? ["没验的验收点：", ...review.unverified.map((u) => `  ${unverifiedLabel(u.n, acceptance)}：${u.reason}`)] : []),
-    ...(review.minor.length > 0 ? ["followups.md 抄这些（任务、文件:行、一句话、来自哪份结果文件）：", ...review.minor.map((f) => `  ${task}\t${f.at || "-"}\t${f.summary}\t${file}`)] : []),
+    ...(own.length > 0 ? [`要另派任务修，不留到收尾（这轮前面的任务带来的。先 git blame 看一眼，是别人合进主线的就当「原来就有」；是这轮的，把修复写成新任务加进 plan.toml，deps 写带来它的任务和 ${task}，再 orch plan ${runName}）：`, ...own.map(row)] : []),
+    ...(copy.length > 0 ? ["followups.md 抄这些（任务、文件:行、一句话、来自哪份结果文件）：", ...copy.map(row)] : []),
   ].join("\n") + "\n");
 }
 

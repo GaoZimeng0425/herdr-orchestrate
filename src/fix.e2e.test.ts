@@ -234,3 +234,29 @@ test("an old ledger is told how to do it by hand", () => {
   expect(r.code).toBe(1);
   expect(r.err).toContain("hc send");
 });
+
+test("a serious problem from an earlier task is listed on its own, not with the ones to copy", () => {
+  build();
+  const sha = commit();
+  review(sha);
+  const out = verdict(1, sha, { findings: [finding("前面任务带来的（本来算 major）：登录失败返回 500", "minor"), finding("原来就有（本来算 major）：没处理空值", "minor"), finding("命名含糊", "minor")] }).out;
+  // 不是这个任务的问题，任务照样通过
+  expect(rig.unit("A")?.state).toBe("verified");
+  const [own, copy] = [out.indexOf("要另派任务修"), out.indexOf("followups.md 抄这些")];
+  expect(own).toBeGreaterThan(-1);
+  expect(copy).toBeGreaterThan(own);
+  expect(out.slice(own, copy)).toContain("a.ts:3\t前面任务带来的（本来算 major）：登录失败返回 500");
+  expect(out.slice(own, copy)).toContain("plan.toml");
+  expect(out.slice(copy)).not.toContain("登录失败返回 500");
+  expect(out.slice(copy)).toContain("没处理空值");
+  expect(out.slice(copy)).toContain("命名含糊");
+});
+
+test("with nothing left to copy, only the ones that need a task are listed", () => {
+  build();
+  const sha = commit();
+  review(sha);
+  const out = verdict(1, sha, { findings: [finding("前面任务带来的（本来算 blocker）：启动就崩", "minor")] }).out;
+  expect(out).toContain("要另派任务修");
+  expect(out).not.toContain("followups.md 抄这些");
+});
