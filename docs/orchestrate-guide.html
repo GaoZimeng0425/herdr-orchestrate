@@ -161,8 +161,8 @@ button{font:inherit;color:inherit;cursor:pointer}
   <p>worker（实现者、评审者等）跑在 <code>hc</code> 起的终端里，在 Herdr 里每个任务一个 tab，同一任务的 worker 在里面分屏，你随时能点进去看。角色一共四种：</p>
   <div class="scroll"><table>
     <tr><th>角色</th><th>做什么</th><th>在哪干活</th><th>默认模型</th></tr>
-    <tr><td>实现者 implementer</td><td>写功能</td><td>独立的 worktree 和分支</td><td>opus，medium</td></tr>
-    <tr><td>修 bug 者 fixer</td><td>先写一条会失败的测试，再修</td><td>同上</td><td>opus，high</td></tr>
+    <tr><td>实现者 implementer</td><td>写功能</td><td>独立的 worktree 和分支</td><td>opus，xhigh</td></tr>
+    <tr><td>修 bug 者 fixer</td><td>先写一条会失败的测试，再修</td><td>同上</td><td>opus，xhigh</td></tr>
     <tr><td>评审者 reviewer</td><td>自己重跑验证，逐条核对验收点</td><td>检出到被评提交的只读目录</td><td>opus，high</td></tr>
     <tr><td>调研者 explorer</td><td>查资料，每条结论带出处</td><td>仓库根目录，只读</td><td>sonnet，medium</td></tr>
   </table></div>
@@ -339,7 +339,7 @@ orch config         # 在你的项目根目录运行，退出码 0 才算配好<
 max_parallel = 2            # 这个项目编译重，少跑几个
 
 [implementer]
-effort = "high"             # 这个项目的实现难一些
+effort = "high"             # 这个项目的活简单，降一档
 skills = ["ub-mode", "typescript-best-practices"]   # 列表是整个替换，不是追加</code></pre>
   <p>有两样项目配置里不能写：级别（<code>mode</code>），以及自动合并（<code>landing = "full"</code>）。项目文件会跟着代码被别人克隆走，不该替人决定要不要被问。改完运行 <code>orch config</code> 检查。</p>
 

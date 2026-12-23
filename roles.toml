@@ -17,8 +17,8 @@
 #   result           结果文件怎么校验（不写就不查）：review = 评审结果，起 worker 必须带 --sha 和 --task-brief，orch result 逐条核对验收点
 #
 # 模型和 effort 按角色定，依据是出错以后谁来兜底、兜底多贵：
-#   没人兜底（评审），或最费推理的找根因（修复）—— opus + high。
-#   有评审兜底（实现）—— opus + medium。
+#   写代码（实现、修复）—— opus + xhigh。为了少返工，和 pstack 的默认一致。
+#   没人兜底、但活是核对（评审）—— opus + high。
 #   协调者看出处就能抽查（调研）—— sonnet + medium。
 # effort 基本不决定花费（每轮开销主要是重读上下文），它决定的是质量：按需要给，不为了省钱压。
 #
@@ -50,14 +50,14 @@ skills = ["ub-mode", "principle-prove-it-works", "principle-test-behavior-not-im
 optional_skills = ["architect", "typescript-best-practices"]
 worktree = "branch"
 model = "opus"                             # 没人盯着、只凭 brief 干活，模型不降
-effort = "medium"                          # 有评审兜底，用模型默认档
+effort = "xhigh"                           # 简单活派发时用 orch spawn --effort 降
 
 [fixer]
 rules = "fixer"
 skills = ["ub-mode", "regression-test", "principle-prove-it-works", "principle-test-behavior-not-implementation"]
 worktree = "branch"
 model = "opus"                             # 找根因靠推理，弱模型容易只修掉表面症状
-effort = "high"
+effort = "xhigh"
 
 [reviewer]
 rules = "reviewer"
