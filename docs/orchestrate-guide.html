@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>编排模式讲解：原理和用法</title>
+<style>
+:root{
+  --paper:#eff3f2; --panel:#fff; --ink:#15272d; --mute:#53666c; --line:#c9d5d3; --soft:#e2eae8;
+  --wait:#8a6400; --run:#17649a; --review:#6f45a6; --fix:#b83d22; --ok:#1a7549;
+  --sans:"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;
+  --code:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC",monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#13201f; --panel:#1b2b2b; --ink:#e4edeb; --mute:#a0b3b2; --line:#38504f; --soft:#253938;
+  --wait:#e5b94a; --run:#74b9ea; --review:#c0a0ee; --fix:#f58f75; --ok:#6fcf9b;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.8 var(--sans)}
+a{color:var(--run)}
+:focus-visible{outline:3px solid var(--run);outline-offset:2px}
+.page{display:grid;grid-template-columns:200px minmax(0,1fr);gap:56px;max-width:1220px;margin:0 auto;padding:56px 32px 96px}
+.toc{position:sticky;top:40px;align-self:start;font-size:14.5px}
+.toc a{display:block;padding:5px 0;color:var(--mute);text-decoration:none}
+.toc a:hover,.toc a.on{color:var(--ink)}
+.toc a.on{font-weight:600}
+main>section{margin-top:88px}
+main>section:first-child{margin-top:0}
+h1{font-size:42px;line-height:1.3;font-weight:700;margin:0 0 20px;max-width:17em;text-wrap:balance}
+h2{font-size:28px;line-height:1.4;font-weight:700;margin:0 0 14px}
+h3{font-size:18px;line-height:1.5;font-weight:650;margin:36px 0 6px}
+p{margin:0 0 14px;max-width:42em}
+.lead{font-size:18.5px}
+.mute{color:var(--mute)}
+ul,ol{margin:0 0 16px;padding-left:1.4em;max-width:42em}
+li{margin:5px 0}
+code{font-family:var(--code);font-size:.88em;background:var(--soft);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+pre{font:13px/1.7 var(--code);background:var(--panel);border:1px solid var(--line);padding:14px 16px;margin:0 0 16px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+pre code{background:none;padding:0;font-size:inherit}
+.scroll{overflow-x:auto;margin:0 0 18px}
+table{border-collapse:collapse;width:100%;min-width:620px;font-size:14.5px;line-height:1.7}
+th,td{text-align:left;vertical-align:top;padding:10px 18px 10px 0;border-bottom:1px solid var(--line)}
+th{font-weight:650;border-bottom:2px solid var(--ink)}
+td:first-child{white-space:nowrap;font-weight:600}
+.s-ready,.s-pending{color:var(--wait)}.s-running{color:var(--run)}.s-review{color:var(--review)}.s-fixing{color:var(--fix)}.s-verified,.s-landed{color:var(--ok)}
+.note{border-left:4px solid var(--wait);padding:2px 0 2px 16px;margin:18px 0}
+.note p:last-child{margin:0}
+
+/* 角色图 */
+.cast{width:100%;min-width:680px;height:auto;display:block}
+.cast text,.track text{font-family:var(--sans);fill:var(--ink)}
+.cast .sub{fill:var(--mute);font-size:12.5px}
+.cast rect{fill:var(--panel);stroke:var(--ink);stroke-width:1.5}
+.cast .prog{fill:var(--ink)}
+.cast .prog-t{fill:var(--paper)}
+.cast .prog-s{fill:var(--paper);opacity:.8;font-size:12.5px}
+.cast path{fill:none;stroke:var(--ink);stroke-width:1.5}
+
+/* 演示 */
+.sim{background:var(--panel);border:1.5px solid var(--ink);margin-top:24px}
+.track-box{overflow-x:auto;border-bottom:1.5px solid var(--ink)}
+.track{width:100%;min-width:760px;height:auto;display:block}
+.track .rail{fill:none;stroke:var(--line);stroke-width:7;stroke-linecap:round}
+.track .stop{fill:var(--panel);stroke-width:4}
+.track .name{font-size:14px;font-weight:600;text-anchor:middle}
+.track .sub{font-size:12px;fill:var(--mute);text-anchor:middle}
+.train{transition:transform .55s cubic-bezier(.3,.7,.2,1)}
+.train rect{fill:var(--ink)}
+.train text{fill:var(--paper);font:600 12.5px var(--code);text-anchor:middle}
+.bar{display:flex;align-items:center;gap:12px;padding:14px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+button{font:inherit;color:inherit;cursor:pointer}
+.go{background:var(--ink);color:var(--paper);border:1.5px solid var(--ink);padding:5px 18px;border-radius:3px}
+.go.back{background:none;color:var(--ink)}
+.go:disabled{opacity:.35;cursor:default}
+.dots{display:flex;flex:1;min-width:220px;gap:4px}
+.dots button{flex:1;height:24px;border:0;padding:0;background:linear-gradient(var(--line),var(--line)) center/100% 6px no-repeat}
+.dots button.past{background-image:linear-gradient(var(--ink),var(--ink))}
+.count{font-size:14px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.body{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);min-height:400px}
+.body>div{padding:22px}
+.body>div+div{border-left:1px solid var(--line)}
+.who{font-weight:600;font-size:14.5px;color:var(--mute);margin:0}
+.body h3{margin:2px 0 10px;font-size:20px}
+.body p{font-size:15.5px}
+.cmd{font:13.5px/1.6 var(--code);background:var(--ink);color:var(--paper);padding:9px 14px;overflow-wrap:anywhere}
+.body pre{border:0;background:var(--soft);font-size:12.5px;margin:0;max-height:330px}
+.body .src{font-size:13px;color:var(--mute);margin:8px 0 0}
+.foot{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);border-top:1px solid var(--line);font-size:14px}
+.foot>div{padding:16px 22px}
+.foot>div+div{border-left:1px solid var(--line)}
+.foot b{display:block;font-size:14px;margin-bottom:6px}
+.tab{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-top:1px solid var(--soft)}
+.tab span:last-child{color:var(--mute);text-align:right}
+.foot table{min-width:0;font-size:13.5px}
+.foot th,.foot td{padding:4px 12px 4px 0;border-width:1px;font-weight:400}
+.foot td b{display:inline}
+
+/* 自测 */
+.q{border-top:1px solid var(--line);padding:18px 0}
+.q p{font-weight:600;margin-bottom:10px}
+.q .opts{display:flex;gap:10px;flex-wrap:wrap}
+.q .opts button{background:var(--panel);border:1.5px solid var(--line);padding:6px 14px;border-radius:3px;text-align:left}
+.q .opts button:hover{border-color:var(--ink)}
+.q .opts button.right{border-color:var(--ok);color:var(--ok);font-weight:600}
+.q .opts button.wrong{border-color:var(--fix);color:var(--fix)}
+.q .why{font-weight:400;margin:12px 0 0}
+
+@media (max-width:1000px){
+  .page{display:block;padding:32px 20px 72px}
+  .toc{position:static;columns:2;margin-bottom:40px}
+  h1{font-size:31px}h2{font-size:24px}
+  main>section{margin-top:64px}
+}
+@media (max-width:720px){
+  .body,.foot{grid-template-columns:minmax(0,1fr)}
+  .body>div+div,.foot>div+div{border-left:0;border-top:1px solid var(--line)}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.train{transition:none}}
+</style>
+</head>
+<body>
+<div class="page">
+<nav class="toc" aria-label="目录">
+  <a href="#what">它是什么</a>
+  <a href="#walk">跟着跑一遍</a>
+  <a href="#why">为什么这样设计</a>
+  <a href="#verdict">评审回来怎么走</a>
+  <a href="#modes">三个级别</a>
+  <a href="#use">怎么用</a>
+  <a href="#trouble">卡住了怎么办</a>
+  <a href="#config">配置和账本</a>
+  <a href="#quiz">自测</a>
+  <a href="#code">读源码从哪开始</a>
+</nav>
+<main>
+
+<section id="what">
+  <h1>编排模式：一个 agent 派活，几个 agent 干活，程序管账</h1>
+  <p class="lead">你有一批代码任务，一个会话做不完，或者想同时做。编排模式让你当前的 Claude 会话变成<b>协调者</b>：它拆任务、写说明、做决定，把代码交给另外起的 agent 写，写完再换一个 agent 来评审。</p>
+  <p>派工、记账、核对这些每次都一样的步骤，由一个命令行程序 <code>orch</code> 来做，不靠 agent 记住。</p>
+
+  <div class="scroll" style="margin-top:28px">
+  <svg class="cast" viewBox="0 0 900 300" role="img" aria-label="你和协调者对话；协调者运行 orch；orch 起实现者和评审者，并读写账本">
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--ink);stroke:none"/></marker></defs>
+    <rect x="10" y="105" width="120" height="70"/><text x="70" y="136" text-anchor="middle" font-weight="600" font-size="16">你</text><text class="sub" x="70" y="158" text-anchor="middle">定目标、拍板</text>
+    <rect x="215" y="105" width="165" height="70"/><text x="297" y="136" text-anchor="middle" font-weight="600" font-size="16">协调者</text><text class="sub" x="297" y="158" text-anchor="middle">你的会话，只做判断</text>
+    <rect class="prog" x="465" y="105" width="150" height="70"/><text class="prog-t" x="540" y="136" text-anchor="middle" font-weight="600" font-size="16">orch</text><text class="prog-s" x="540" y="158" text-anchor="middle">程序，做固定步骤</text>
+    <rect x="705" y="22" width="185" height="70"/><text x="797" y="53" text-anchor="middle" font-weight="600" font-size="16">实现者</text><text class="sub" x="797" y="75" text-anchor="middle">自己的分支和目录</text>
+    <rect x="705" y="188" width="185" height="70"/><text x="797" y="219" text-anchor="middle" font-weight="600" font-size="16">评审者</text><text class="sub" x="797" y="241" text-anchor="middle">只读，检出被评的提交</text>
+    <rect x="440" y="230" width="200" height="54" stroke-dasharray="5 4"/><text x="540" y="253" text-anchor="middle" font-weight="600" font-size="14">账本 .orch/&lt;run&gt;/</text><text class="sub" x="540" y="272" text-anchor="middle">计划、状态、结果、结论</text>
+    <path d="M132 140H212" marker-start="url(#ar)" marker-end="url(#ar)"/><text class="sub" x="172" y="130" text-anchor="middle">对话</text>
+    <path d="M382 140H462" marker-end="url(#ar)"/><text class="sub" x="422" y="130" text-anchor="middle">运行</text>
+    <path d="M617 125C660 120 660 60 702 57" marker-end="url(#ar)"/><path d="M617 155C660 160 660 220 702 223" marker-end="url(#ar)"/><text class="sub" x="672" y="144" text-anchor="middle">起终端、发任务</text>
+    <path d="M540 177V227" marker-start="url(#ar)" marker-end="url(#ar)"/>
+    <path d="M797 94V185" marker-end="url(#ar)"/><text class="sub" x="806" y="144">写好的提交</text>
+    <path d="M703 262C680 272 665 272 643 268" marker-end="url(#ar)"/>
+  </svg>
+  </div>
+
+  <p>worker（实现者、评审者等）跑在 <code>hc</code> 起的终端里，在 Herdr 里每个任务一个 tab，同一任务的 worker 在里面分屏，你随时能点进去看。角色一共四种：</p>
+  <div class="scroll"><table>
+    <tr><th>角色</th><th>做什么</th><th>在哪干活</th><th>默认模型</th></tr>
+    <tr><td>实现者 implementer</td><td>写功能</td><td>独立的 worktree 和分支</td><td>opus，medium</td></tr>
+    <tr><td>修 bug 者 fixer</td><td>先写一条会失败的测试，再修</td><td>同上</td><td>opus，high</td></tr>
+    <tr><td>评审者 reviewer</td><td>自己重跑验证，逐条核对验收点</td><td>检出到被评提交的只读目录</td><td>opus，high</td></tr>
+    <tr><td>调研者 explorer</td><td>查资料，每条结论带出处</td><td>仓库根目录，只读</td><td>sonnet，medium</td></tr>
+  </table></div>
+</section>
+
+<section id="walk">
+  <h2>跟着跑一遍</h2>
+  <p>做一个收藏功能，拆成两个任务：<code>login</code>（登录接口）和依赖它的 <code>profile</code>（个人页）。一步步点下去，看任务怎么从一站走到下一站。</p>
+  <p class="mute">标着「实跑输出」的，是在临时仓库里真的运行 <code>orch</code> 得到的，只删减了长度、加了几处说明。终端是假的，worker 交的结果由脚本代写；真实使用时那部分由 agent 完成。</p>
+
+  <div class="sim" id="sim">
+    <div class="track-box" id="box">
+    <svg class="track" viewBox="0 0 900 236" role="img" aria-label="任务状态路线：pending、ready、running、review、verified、landed，review 和 fixing 之间可以往返">
+      <path class="rail" d="M70 100H830"/>
+      <path class="rail" d="M520 100C490 130 490 165 520 195C550 165 550 130 520 100"/>
+      <g id="stops"></g>
+      <g class="train" id="t-login"><rect x="-32" y="-12" width="64" height="24" rx="3"/><text y="4.5">login</text></g>
+      <g class="train" id="t-profile"><rect x="-32" y="-12" width="64" height="24" rx="3"/><text y="4.5">profile</text></g>
+    </svg>
+    </div>
+    <div class="bar">
+      <button class="go back" id="prev">上一步</button>
+      <button class="go" id="next">下一步</button>
+      <div class="dots" id="dots"></div>
+      <span class="count" id="count"></span>
+    </div>
+    <div class="body" aria-live="polite">
+      <div><p class="who" id="who"></p><h3 id="title"></h3><div id="text"></div></div>
+      <div><div class="cmd" id="cmd"></div><pre id="out" tabindex="0"></pre><p class="src" id="src"></p></div>
+    </div>
+    <div class="foot">
+      <div><b>Herdr 里开着的 tab</b><div id="tabs"></div></div>
+      <div><b>账本里的状态（units.tsv）</b><table id="units"></table></div>
+    </div>
+  </div>
+</section>
+
+<section id="why">
+  <h2>为什么这样设计</h2>
+  <p>每条规矩都对应一种多 agent 协作常见的出错方式。记住它防的是什么，用法就不用背了。</p>
+
+  <h3>判断归 agent，固定步骤归程序</h3>
+  <p>agent 会忘步骤、数错条数、觉得「差不多了」。所以能写成规则的都放进 <code>orch</code>：任务能不能起、评审算不算通过、状态怎么变。协调者只做规则定不了的事，比如怎么拆任务、某条意见是不是标重了。</p>
+
+  <h3>干活的人不给自己打分</h3>
+  <p>实现者说「测试都过了」只算自述。评审者是另一个全新的会话，在自己的目录里重跑验证，对任务说明里的验收点一条条交代。漏一条，<code>orch</code> 就不认这份评审：</p>
+<pre>orch result: 评审结果不合格，不能拿它裁定（login-reviewer-1.json）：
+- coverage 缺第 1 条（任务 brief 共 2 条验收点，一条不能漏）
+打回重评：orch spawn fav login reviewer --sha a7b6ccc8b517 …</pre>
+  <p>早期有一轮编排的数据：22 次评审里，12 次查出了会出错的问题。所以评审这一步不省。</p>
+
+  <h3>结论只对那一个提交有效</h3>
+  <p>评审绑定提交号。通过以后分支上又多了提交，之前的「通过」作废，要对新提交重新评。这样就不会出现「评的是旧代码，合的是新代码」。</p>
+
+  <h3>文件是事实，消息只是通知</h3>
+  <p>任务说明、结果、修复清单全写成文件，终端里只发一行「写好了，见某某文件」。消息丢了、agent 的上下文被压缩了、会话断了，照着文件都能接上。</p>
+
+  <h3>同时干活，但互相不踩</h3>
+  <ul>
+    <li>每个实现者有自己的 worktree，不会改到别人正在改的目录。</li>
+    <li>计划里写了每个任务能改哪些路径。两个任务要改同一批文件，就一前一后跑。</li>
+    <li>后面的任务从前面任务<b>评审通过的那个提交</b>开始，所以没合并进主线也能看到前面的代码。</li>
+    <li>每台机器默认最多同时 4 个任务。任务从开工到 verified 一直占着名额。</li>
+  </ul>
+
+  <h3>修不动就换做法，不无限重来</h3>
+  <ul>
+    <li>只有 minor（命名、注释这类）不返工，攒到最后一次修。</li>
+    <li>同一个实现者最多修 2 轮，再要修就换人。</li>
+    <li>代码改回了以前的样子，或者连续两轮要修的条目一模一样，算「打转」，立刻停下换人。</li>
+    <li>一个任务最多评 5 轮，累计失败 3 次就放弃重派，告诉你。</li>
+  </ul>
+
+  <h3>单独通过不算完，合起来再验一次</h3>
+  <p>各任务在自己分支上都好好的，合到一起可能就坏了。收尾时 <code>orch verify</code> 把全部通过的提交和当前主线合到一个专门的分支上，重跑每个任务的验证命令，再请一个评审者按整体验收标准走一遍。它不动你的主线，也不动任务分支。</p>
+</section>
+
+<section id="verdict">
+  <h2>评审回来怎么走</h2>
+  <p>协调者运行 <code>orch result</code>，程序先查格式和验收点，再给出下面某一种结论。流程里分岔最多的就是这里。</p>
+  <div class="scroll"><table>
+    <tr><th>结论</th><th>什么情况</th><th>任务状态</th><th>接下来</th></tr>
+    <tr><td class="s-verified">通过</td><td>没有 blocker 和 major，验收点都验了</td><td>verified</td><td>去起下一个任务；minor 抄进 <code>followups.md</code></td></tr>
+    <tr><td class="s-fixing">要修</td><td>有 blocker 或 major，或验证命令没过</td><td>fixing</td><td><code>orch fix</code> 把清单发给原来的实现者</td></tr>
+    <tr><td>待确认</td><td>没发现问题，但只做了类型检查</td><td>不变</td><td>没改行为就 <code>orch accept</code>，改了就重评得更深</td></tr>
+    <tr><td>有验收点没验</td><td>评审者写明某条验不了</td><td>不变</td><td>换办法补验，带证据 <code>orch accept</code>；实在验不了的问你</td></tr>
+    <tr><td>结论不算数</td><td>环境挡住了验证，或评审者停下来提问</td><td>不变</td><td>环境好了重评；有问题就用 <code>orch tell</code> 回答</td></tr>
+    <tr><td>没评成</td><td>评审者自己报了失败</td><td>不变</td><td>按失败原因决定重起还是先修环境</td></tr>
+    <tr><td>结论作废</td><td>评完之后分支又有新提交</td><td>不变</td><td>对最新的提交重新评</td></tr>
+  </table></div>
+  <p>严重度怎么分：<b>blocker</b> 是合进去就会出错、丢数据、门禁必红；<b>major</b> 是用户能感知的错误、验收点不过、改了行为却没测试；<b>minor</b> 不影响行为。改之前就有的问题也记成 minor，标上「原来就有」，不拦这次改动。</p>
+</section>
+
+<section id="modes">
+  <h2>三个级别：决定什么时候停下来问你</h2>
+  <p>开始时选一个，中途可以换。级别只管你参与多少，不影响评审的严格程度。</p>
+  <div class="scroll"><table>
+    <tr><th></th><th>plan</th><th>auto（推荐）</th><th>bypass</th></tr>
+    <tr><td>开工前</td><td>等你说开始</td><td>等你说开始</td><td>讲完就开始</td></tr>
+    <tr><td>任务说明</td><td>每份都给你看过再派</td><td>自己定，一行告诉你</td><td>自己定，记下来</td></tr>
+    <tr><td>实现完起评审</td><td>你看过再起</td><td>自动起</td><td>自动起</td></tr>
+    <tr><td>worker 提问</td><td>都转给你</td><td>推不出答案才问你</td><td>自己答，记下依据</td></tr>
+    <tr><td>大决策</td><td>问你</td><td>问你</td><td>自己定，记下依据</td></tr>
+    <tr><td>合并</td><td>只交分支，你来合</td><td>默认你来合，可以授权它合</td><td>评审通过它就合</td></tr>
+    <tr><td>适合</td><td>方案没定、风险高</td><td>大多数时候</td><td>任务清楚、错了好回退</td></tr>
+  </table></div>
+  <div class="note"><p>三个级别有同一条底线：对外发消息、删分支或数据、force-push、部署、花钱，都要停下来等你，bypass 也一样。</p></div>
+</section>
+
+<section id="use">
+  <h2>怎么用</h2>
+
+  <h3>先判断值不值得编排</h3>
+  <p>适合：有好几个能分开做的任务，每个都写得出验收标准和验证命令。不适合：一个会话就能做完的活、几行的小改，或者你自己还没想清楚要什么。后几种直接在当前会话做更快。</p>
+
+  <h3>第一次用：安装并检查</h3>
+<pre><code>./install.sh        # 把 skill 和 orch 命令链接到全局；已有的不覆盖，只报冲突
+command -v orch     # 应该打印出路径
+orch config         # 在你的项目根目录运行，退出码 0 才算配好</code></pre>
+  <p>需要先装好 <code>git</code>、<code>bun</code>、<code>hc</code>、<code>herdr-app</code>。报冲突的那几项要处理掉，否则 Claude 读到的可能还是旧版 skill。</p>
+
+  <h3>每次用：你要做的四件事</h3>
+  <ol>
+    <li><b>在 Herdr 的 tab 里</b>打开 Claude Code，进到要改的 git 仓库。协调者必须跑在 hc 终端里，普通终端里 <code>orch init</code> 会报错。</li>
+    <li><b>说清目标。</b>比如：
+<pre>用编排模式，级别 auto。
+做收藏功能：未登录点收藏要弹登录框，登录后能看到自己的收藏列表。
+登录接口和个人页可以分开做。不要改 src/payment/。
+做完交分支，我自己合并。</pre></li>
+    <li><b>认真看它给出的任务框架，再说「开始」。</b>这是你花时间最值的地方，看四点：完成条件能不能数出来；任务之间的依赖对不对；每个任务能改的路径有没有写宽；验证命令通过了，是不是真能说明功能成了。</li>
+    <li><b>等它来找你。</b>每处理完一件事它会用一行告诉你进展。要你定的会单独问。</li>
+  </ol>
+
+  <h3>运行中，你可以这样跟协调者说</h3>
+  <div class="scroll"><table>
+    <tr><th>你说</th><th>它会做</th></tr>
+    <tr><td>现在到哪了</td><td><code>orch ready fav</code>，列出各状态有几个、谁在等谁</td></tr>
+    <tr><td>改成 bypass，后面不用问我</td><td><code>orch mode fav bypass</code>，从下一个决定起生效</td></tr>
+    <tr><td>再加一个任务</td><td>写进 <code>plan.toml</code>，再跑一次 <code>orch plan fav</code></td></tr>
+    <tr><td>先停一下</td><td>在 <code>standing.md</code> 顶上写 <code>STOP:</code>，并通知在跑的 worker</td></tr>
+    <tr><td>这个任务不做了</td><td><code>orch mark fav profile abandoned</code></td></tr>
+    <tr><td>这条评审意见不用修</td><td>写进补充说明，<code>orch fix … --note</code>；或 <code>orch accept</code> 并记理由</td></tr>
+    <tr><td>今天先到这，明天接着做</td><td>让 worker 先提交，写 <code>resume.md</code>；下次说「接着做 fav」</td></tr>
+  </table></div>
+  <div class="note"><p>别直接关掉协调者的终端：worker 会跟着一起结束，没提交的改动就丢了。有话也跟协调者说，不要直接打给 worker，否则账本不知道它又领了活。</p></div>
+
+  <h3>做完以后你拿到什么</h3>
+  <p>默认（stack）是一串评审通过的分支，形如 <code>orch/fav/login</code>，后面的可能包含前面的代码，按它给的顺序合。另有一个 <code>orch/fav/final</code>，是全部合好并验过的样子，用来看，不用来交付。合并以后告诉它一声，它会标成 landed，再用 <code>orch clean fav</code> 收掉终端和干净的目录，分支保留。</p>
+</section>
+
+<section id="trouble">
+  <h2>卡住了怎么办</h2>
+  <p>先记一条：<b>没动静不等于死了。</b>先看它的屏幕（<code>hc read &lt;地址&gt;</code>），确认退出了再重起，不然会有两个 agent 做同一件事。</p>
+  <p><code>orch</code> 出错时会在报错里写下一步。退出码的意思：</p>
+  <div class="scroll"><table>
+    <tr><th>退出码</th><th>意思</th><th>怎么办</th></tr>
+    <tr><td>1</td><td>被规则拦下，或者配置、git 出错</td><td>照报错做。常见的是依赖没好、名额满了、评审漏了验收点</td></tr>
+    <tr><td>2</td><td>worker 停在对话框上，任务还没发出去</td><td>多半是「信任此目录」。确认后用 <code>orch deliver</code> 补发，不要再 spawn</td></tr>
+    <tr><td>3</td><td>90 秒没就绪，或不确定消息送没送到</td><td>先看屏幕，不要盲目重发</td></tr>
+    <tr><td>4</td><td>只读的角色改了目录</td><td>是它改的就重评；是别人改的，结论照用</td></tr>
+    <tr><td>5</td><td>在 worker 里运行了 orch</td><td>worker 不能再往下派活，这是故意拦的</td></tr>
+    <tr><td>6</td><td>修复在打转，或评审到了上限</td><td>换人、升一档模型，或逐条决定剩下的修不修</td></tr>
+    <tr><td>64</td><td>参数写错了</td><td>命令什么也没做，改了再跑</td></tr>
+  </table></div>
+  <p>用量到顶、登录失效、模型名写错，这三种<b>不要重试</b>：新起的 worker 用的是同一个账号和配置，一样会失败。</p>
+</section>
+
+<section id="config">
+  <h2>配置和账本</h2>
+  <h3>配置写在哪</h3>
+  <p>全局的是本仓库的 <code>roles.toml</code>；某个项目要不一样，在项目根放 <code>.orch.toml</code>，写上要改的键就行。</p>
+<pre><code># 项目根的 .orch.toml
+[defaults]
+max_parallel = 2            # 这个项目编译重，少跑几个
+
+[implementer]
+effort = "high"             # 这个项目的实现难一些
+skills = ["ub-mode", "typescript-best-practices"]   # 列表是整个替换，不是追加</code></pre>
+  <p>有两样项目配置里不能写：级别（<code>mode</code>），以及自动合并（<code>landing = "full"</code>）。项目文件会跟着代码被别人克隆走，不该替人决定要不要被问。改完运行 <code>orch config</code> 检查。</p>
+
+  <h3>账本里有什么</h3>
+  <p>每次编排在仓库根有一个 <code>.orch/&lt;run&gt;/</code>，不会被 git 提交。想知道发生过什么，看这些：</p>
+  <div class="scroll"><table>
+    <tr><th>文件</th><th>内容</th><th>谁写</th></tr>
+    <tr><td>plan.toml</td><td>目标、任务、依赖、能改的路径、验证命令</td><td>协调者</td></tr>
+    <tr><td>units.tsv</td><td>每个任务现在什么状态、在哪个分支</td><td>orch</td></tr>
+    <tr><td>ledger.tsv</td><td>每次评审的结论，只追加</td><td>orch</td></tr>
+    <tr><td>briefs/</td><td>发给 worker 的任务说明和修复清单</td><td>协调者、orch</td></tr>
+    <tr><td>results/</td><td>worker 交的结果，每轮各留一份</td><td>worker</td></tr>
+    <tr><td>standing.md</td><td>这次编排一直有效的约束，每个 worker 都会收到</td><td>协调者</td></tr>
+    <tr><td>gates.md</td><td>等你拍板的事</td><td>协调者</td></tr>
+    <tr><td>decisions.tsv</td><td>它替你做的决定和依据</td><td>协调者</td></tr>
+    <tr><td>followups.md</td><td>攒着最后修的小问题</td><td>协调者</td></tr>
+    <tr><td>run.json</td><td>worker 地址、目录、级别等运行数据</td><td>orch</td></tr>
+  </table></div>
+</section>
+
+<section id="quiz">
+  <h2>自测</h2>
+  <p>五个常见场景，先选再看解释。</p>
+  <div id="qs"></div>
+</section>
+
+<section id="code">
+  <h2>读源码从哪开始</h2>
+  <p>先读 <code>SKILL.md</code>，它是协调者照着做的剧本，也是整个项目的目录。再按问题找代码：</p>
+  <div class="scroll"><table>
+    <tr><th>想知道</th><th>看</th></tr>
+    <tr><td>有哪些命令</td><td><code>src/cli.ts</code></td></tr>
+    <tr><td>一个任务能不能起</td><td><code>src/gate.ts</code>，依赖和文件重叠在 <code>src/plan.ts</code></td></tr>
+    <tr><td>起一个 worker 的全过程</td><td><code>src/cmd-spawn.ts</code>，发出去的第一条消息在 <code>src/message.ts</code></td></tr>
+    <tr><td>怎么等、怎么自动起评审</td><td><code>src/cmd-wait.ts</code>、<code>src/auto-review.ts</code></td></tr>
+    <tr><td>评审怎么核对、怎么判</td><td><code>src/review.ts</code> 查合不合格，<code>src/verdict.ts</code> 下结论</td></tr>
+    <tr><td>怎么认出打转</td><td><code>src/loop.ts</code>、<code>src/fix-loop.ts</code></td></tr>
+    <tr><td>新分支从哪个提交开始</td><td><code>src/base.ts</code></td></tr>
+    <tr><td>整体验证</td><td><code>src/cmd-verify.ts</code>、<code>src/whole.ts</code></td></tr>
+    <tr><td>某条规矩为什么这样定</td><td><code>references/</code> 和 <code>docs/orchestrate-optimization-2026-12-19.md</code></td></tr>
+  </table></div>
+</section>
+</main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+const STOPS = {
+  pending: [70, 100, "等依赖"], ready: [220, 100, "可以起"], running: [370, 100, "实现中"],
+  review: [520, 100, "评审中"], verified: [680, 100, "评审通过"], landed: [830, 100, "已合并"], fixing: [520, 195, "修复中"],
+};
+$("stops").innerHTML = Object.entries(STOPS).map(([k, [x, y, zh]]) => {
+  const side = k === "fixing";
+  const at = side ? `x="${x - 28}" y="${y + 1}" style="text-anchor:end"` : `x="${x}" y="${y + 29}"`;
+  const sub = side ? `x="${x - 28}" y="${y + 18}" style="text-anchor:end"` : `x="${x}" y="${y + 46}"`;
+  // review 正下方是往返的轨道，标签挪到右边
+  const r = k === "review";
+  return `<circle class="stop s-${k}" stroke="currentColor" cx="${x}" cy="${y}" r="11"/>` +
+    `<text class="name" ${r ? `x="${x + 34}" y="${y + 29}" style="text-anchor:start"` : at}>${k}</text><text class="sub" ${r ? `x="${x + 34}" y="${y + 46}" style="text-anchor:start"` : sub}>${zh}</text>`;
+}).join("");
+
+const REAL = "实跑输出", DEMO = "示例内容";
+const COORD = ["编排 · fav · auto", "协调者"];
+const STEPS = [
+  { who: "你和协调者", title: "讲清要做什么，说「开始」", cmd: "（对话）", kind: DEMO,
+    text: "<p>协调者把目标拆成任务，讲给你听：做哪几件、谁依赖谁、各改哪些文件、怎么算完。</p><p>auto 级别下，你说了开始它才动手。</p>",
+    out: "完成条件：2 个任务全部 verified，按 stack 交付\n\nlogin    登录接口  只改 src/auth/\nprofile  个人页    只改 src/profile/，等 login\n\n级别 auto。可以开始吗？", s: [null, null], tabs: [["你的会话", ""]] },
+  { who: "协调者运行 orch", title: "建账本", cmd: "orch init fav --mode auto", kind: REAL,
+    text: "<p><code>fav</code> 是这次编排的名字，后面每条命令都带它。</p><p>账本建在 <code>.orch/fav/</code>。<code>landing: stack</code> 的意思是最后交分支给你，由你合并。</p>",
+    out: '{"store":"~/repo/.orch/fav","space":"sp1","coordinator":"t1",\n "mode":"auto","modeSource":"flag","planned":false,\n "landing":"stack","tabRenamed":true}', s: [null, null], tabs: [COORD] },
+  { who: "协调者写，orch 校验", title: "写计划", cmd: "orch plan fav", kind: REAL,
+    text: "<p>协调者把任务写进 <code>plan.toml</code>。依赖成环、漏写路径、验收标准没人认领，都会在这里一次报全。</p><p>没有依赖的任务是 <code>ready</code>，有依赖的是 <code>pending</code>。</p>",
+    out: "计划通过：2 个任务，1 条整体验收标准都有任务认领。往 units.tsv 追加了 login、profile。\n下一步：补全 standing.md，然后 orch ready 看现在能起哪些。\n\n$ orch ready fav\n共 2 个任务：ready 1、pending 1。\n在跑 0 个，上限 4。\n现在可以起：\n  login\n等着：\n  profile  等 login（现在 ready）到 verified", s: ["ready", "pending"], tabs: [COORD] },
+  { who: "协调者运行 orch", title: "派出第一个实现者", cmd: "orch spawn fav login implementer --brief … --title 登录接口", kind: REAL,
+    text: "<p>一条命令做完：建 worktree 和分支、起终端、等它就绪、把守则和任务说明发过去。</p><p>任务说明（brief）是 worker 唯一知道的东西，它看不到你们的对话。</p><p>这时硬要起 profile 会被拦下，见右边。</p>",
+    out: '{"address":"t91","name":"orch-fav-login-implementer-hm4p",\n "worktree":"~/repo-login","delivered":true}\n\n$ orch spawn fav profile implementer …\norch spawn: 任务 profile 现在不能起，等 login（现在 ready）到 verified。', s: ["running", "pending"], tabs: [COORD, ["login 登录接口 · 实现", "实现 t91"]] },
+  { who: "实现者", title: "写代码，提交，写结果文件", cmd: "results/login-implementer-1.json", kind: DEMO,
+    text: "<p>实现者只在自己的分支提交，不推送、不合并。做完写一份结果文件：改到哪个提交、跑过什么命令、输出是什么。</p><p>它自己做主的小决定写进 <code>deviations</code>，拿不准的大事停下来问。</p>",
+    out: '{\n  "task": "login",\n  "role": "implementer",\n  "outcome": "succeeded",\n  "branch": "orch/fav/login",\n  "head_sha": "a7b6ccc8b517…",\n  "evidence": [{"cmd": "test", "result": "ok"}],\n  "deviations": [],\n  "questions": []\n}', s: ["running", "pending"], tabs: [COORD, ["login 登录接口 · 实现", "实现 t91"]] },
+  { who: "协调者运行 orch", title: "等结果，评审自动开始", cmd: "orch wait fav", kind: REAL,
+    text: "<p><code>orch wait</code> 平时就停在这里等，有事才返回。</p><p>它看到 login 交了结果，确认提交是最新的、目录是干净的，就直接起一个评审者。plan 级别不会自动起。</p>",
+    out: "已经自动起了评审：\n  login 实现完了，评审 #1 在评 a7b6ccc8b517（实现者的结果 results/login-implementer-1.json）\n还在干：login 的 reviewer（t92） 0 分钟", s: ["review", "pending"], tabs: [COORD, ["login 登录接口 · 评审", "实现 t91、评审 t92"]] },
+  { who: "协调者运行 orch", title: "评审说：要修", cmd: "orch result fav login reviewer", kind: REAL,
+    text: "<p>评审者找到 1 个 major、1 个 minor。<code>orch</code> 核对过格式和验收点，判成「要修」，并写明下一步。</p><p>minor 不返工，记下来最后一起修。评审者的活干完了，终端自动关掉。</p>",
+    out: "--- orch 核对 login-reviewer-1.json ---\n结论：要修。有 blocker 或 major。\n条数：blocker 0、major 1、minor 1\n要修的（证据见结果文件的 findings）：\n  [major] src/auth/login.ts:12 密码错误时返回 500\nfollowups.md 抄这些：\n  login  src/auth/login.ts:3  变量名太短  login-reviewer-1.json\n记账：login 改成 fixing\n下一步：运行 orch fix fav login …\n活干完了，已经关掉：t92", s: ["fixing", "pending"], tabs: [COORD, ["login 登录接口 · 修复 #1", "实现 t91"]] },
+  { who: "协调者运行 orch", title: "把清单发回给原来的实现者", cmd: "orch fix fav login", kind: REAL,
+    text: "<p>发给原来那个，因为它还记得代码是怎么写的。清单里只有要修的和证据，不夹 minor。</p><p>协调者有补充，或觉得某条不用修，用 <code>--note</code> 带上。</p>",
+    out: "已发给 t91（implementer）：~/repo/.orch/fav/briefs/login-fix1.md\n\n$ cat briefs/login-fix1.md\n# login 修复\n## 要修的\n1. [major] src/auth/login.ts:12 密码错误时返回 500\n   证据：curl 输出 500\n## 怎么验\ntest -f src/auth/login.ts\n每一条都要有跑过的命令和输出，写进结果文件的 evidence。", s: ["fixing", "pending"], tabs: [COORD, ["login 登录接口 · 修复 #1", "实现 t91"]] },
+  { who: "协调者运行 orch", title: "修好了，换新的评审者再评", cmd: "orch wait fav", kind: REAL,
+    text: "<p>实现者提交了新代码，<code>orch</code> 又自动起一个评审者。它会先核对上一轮的问题修好没有，再看两次提交之间的改动。</p>",
+    out: "已经自动起了评审：\n  login 实现完了，评审 #2 在评 45fe74dafb13（实现者的结果 results/login-implementer-1.json）\n还在干：login 的 reviewer（t93） 0 分钟", s: ["review", "pending"], tabs: [COORD, ["login 登录接口 · 评审 #2", "实现 t91、评审 #2 t93"]] },
+  { who: "协调者运行 orch", title: "通过，login 到站", cmd: "orch result fav login reviewer", kind: REAL,
+    text: "<p>这个「通过」绑定在提交 <code>45fe74d</code> 上。分支再有新提交，它就作废。</p><p>实现者也关掉了，分支和目录还留着。</p>",
+    out: "--- orch 核对 login-reviewer-2.json ---\n结论：通过。没有 blocker 和 major。\n记账：login 改成 verified\n活干完了，已经关掉：t91、t93\n\n$ orch ready fav\n共 2 个任务：verified 1、pending 1。\n现在可以起：\n  profile", s: ["verified", "pending"], tabs: [COORD] },
+  { who: "协调者运行 orch", title: "profile 接着 login 的代码往下做", cmd: "orch spawn fav profile implementer --brief … --title 个人页", kind: REAL,
+    text: "<p>login 还没合进主线，但 profile 的分支直接从 login 评审通过的提交开始，所以看得到登录接口。</p><p>依赖好了的任务直接从 <code>pending</code> 开工，中间不用改成 <code>ready</code>。</p>",
+    out: '{"address":"t94","name":"orch-profile-implementer-z765",\n "worktree":"~/repo-profile","delivered":true}\n\n$ git -C ~/repo-profile log --format=%s\nv2      ← login 修复后的提交\nv1      ← login 第一次的提交\ninit', s: ["verified", "running"], tabs: [COORD, ["profile 个人页 · 实现", "实现 t94"]] },
+  { who: "协调者运行 orch", title: "profile 一次通过", cmd: "orch result fav profile reviewer", kind: REAL,
+    text: "<p>同样经过实现、自动评审、判定。这里把中间几步省略了。</p><p>所有任务都有了结局，<code>orch ready</code> 会提醒该做整体验证。</p>",
+    out: "--- orch 核对 profile-reviewer-1.json ---\n结论：通过。没有 blocker 和 major。\n记账：profile 改成 verified\n活干完了，已经关掉：t94、t95\n\n$ orch ready fav\n共 2 个任务：verified 2。\n任务都有结局了：运行 orch verify fav，合到一起再验一次。", s: ["verified", "verified"], tabs: [COORD] },
+  { who: "协调者运行 orch", title: "合到一起再验一次", cmd: "orch verify fav", kind: REAL,
+    text: "<p>把通过的提交和主线合到 <code>orch/fav/final</code>，重跑每个任务的验证命令，再起一个评审者核对「未登录点收藏，弹出登录框」这条整体标准。</p><p>没过就加一个修复任务，修好后再跑一次。</p>",
+    out: "合好了：分支 orch/fav/final，提交 2d6c1a607ea0，目录 ~/repo-final-fav\n跑 test -f src/auth/login.ts\n跑 test -f src/profile/page.ts\n2 条命令在合好的代码上都过了\n已经起了评审，逐条核对 1 条整体验收标准。下一步：orch wait fav\n\n（评审通过后再运行一次）\n整体验收标准也核对过了：整体验证通过", s: ["verified", "verified"], tabs: [COORD, ["final 整体验证 · 评审", "评审 t96"]] },
+  { who: "协调者和你", title: "交付和清理", cmd: "orch clean fav", kind: REAL,
+    text: "<p>协调者汇报结论、证据和待你定的事，交给你两个分支。你合并后告诉它，它用 <code>orch mark</code> 记成 landed。</p><p>清理只删干净的目录，分支都留着。目录里还有没提交的改动，它会留下来问你。</p>",
+    out: '{\n  "dryRun": false,\n  "terminals": ["t91","t92","t93","t94","t95","t96"],\n  "removed": [\n    "~/repo-login", "~/repo-login-reviewer", "~/repo-login-reviewer-2",\n    "~/repo-profile", "~/repo-profile-reviewer",\n    "~/repo-final-fav-reviewer", "~/repo-final-fav"\n  ],\n  "kept": []\n}', s: ["landed", "landed"], tabs: [COORD] },
+];
+
+let at = 0;
+$("dots").innerHTML = STEPS.map((s, i) => `<button data-i="${i}" aria-label="第 ${i + 1} 步：${s.title}" title="${s.title}"></button>`).join("");
+
+function place(id, state, row) {
+  const el = $(id);
+  el.style.opacity = state ? 1 : 0;
+  const [x, y] = STOPS[state ?? "pending"];
+  el.style.transform = state === "fixing" ? `translate(${x + 62}px,${y}px)` : `translate(${x}px,${y - 34 - row * 28}px)`;
+}
+function show(i) {
+  at = Math.max(0, Math.min(STEPS.length - 1, i));
+  const s = STEPS[at];
+  place("t-login", s.s[0], 0);
+  place("t-profile", s.s[1], s.s[0] === s.s[1] ? 1 : 0);
+  // 窄屏上轨道要横向滚动：把正在动的那个任务带到中间
+  const lead = STOPS[(s.s[1] && s.s[1] !== "pending" ? s.s[1] : s.s[0]) ?? "pending"][0], box = $("box");
+  box.scrollTo({ left: (lead / 900) * box.scrollWidth - box.clientWidth / 2 });
+  $("who").textContent = s.who; $("title").textContent = s.title; $("text").innerHTML = s.text;
+  $("cmd").textContent = s.cmd; $("out").textContent = s.out; $("out").scrollTop = 0; $("src").textContent = s.kind;
+  $("tabs").innerHTML = s.tabs.map(([a, b]) => `<div class="tab"><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join("");
+  $("units").innerHTML = s.s[0] ? "<tr><th>任务</th><th>状态</th><th>依赖</th></tr>" + [["login", s.s[0], "无"], ["profile", s.s[1], "login"]].map(([t, st, d]) => `<tr><td>${t}</td><td class="s-${st}"><b>${st}</b></td><td>${d}</td></tr>`).join("") : "<tr><td>还没有任务</td></tr>";
+  $("count").textContent = `第 ${at + 1} 步，共 ${STEPS.length} 步`;
+  $("prev").disabled = at === 0; $("next").disabled = at === STEPS.length - 1;
+  document.querySelectorAll("#dots button").forEach((b, n) => { b.className = n <= at ? "past" : ""; b.toggleAttribute("aria-current", n === at); });
+}
+$("prev").onclick = () => show(at - 1);
+$("next").onclick = () => show(at + 1);
+$("dots").onclick = (e) => { const b = e.target.closest("button"); if (b) show(Number(b.dataset.i)); };
+show(0);
+
+const QS = [
+  ["实现者交了结果，写着「测试全部通过」。任务算完成了吗？", ["算，有测试为证", "不算，要等评审"], 1, "这是自述。评审者会在自己的目录里重跑一遍，并逐条核对验收点，通过后才是 verified。"],
+  ["评审报了 3 个 minor，没有别的问题。接下来？", ["算通过，minor 记下来最后修", "发回去修完再评"], 0, "minor 不影响行为，为它再跑一轮修复和评审不划算。它们进 followups.md，收尾时一次处理。"],
+  ["评审通过后，分支上又多了一个改注释的提交。可以合并吗？", ["可以，只是注释", "不可以，要重新评审"], 1, "结论绑定提交号，有新提交就作废。程序分不清改的是不是「只是注释」，所以一律重评。"],
+  ["两个任务没有依赖关系，但都要改 src/auth/。会怎样？", ["一前一后跑，后面的接着前面的代码", "同时跑，最后解决冲突"], 0, "orch 按计划里的 files 判断重叠，后起的分支从先做完的那个提交开始。确认不冲突时可以带 --allow-overlap 让它们同时跑。"],
+  ["一个 worker 十几分钟没动静。先做什么？", ["重新起一个", "看它的屏幕"], 1, "它可能在跑长测试，也可能停在对话框上。没确认就重起，会有两个 agent 改同一个目录。"],
+];
+$("qs").innerHTML = QS.map(([q, os], i) => `<div class="q"><p>${i + 1}. ${q}</p><div class="opts">${os.map((o, j) => `<button data-q="${i}" data-o="${j}">${o}</button>`).join("")}</div><p class="why" role="status"></p></div>`).join("");
+$("qs").onclick = (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const [, , right, why] = QS[b.dataset.q]; const box = b.closest(".q"); const ok = Number(b.dataset.o) === right;
+  box.querySelectorAll("button").forEach((x) => { x.className = Number(x.dataset.o) === right ? "right" : x === b ? "wrong" : ""; });
+  box.querySelector(".why").textContent = (ok ? "对。" : "不对。") + why;
+};
+
+const links = [...document.querySelectorAll(".toc a")];
+const io = new IntersectionObserver((es) => es.forEach((e) => {
+  if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.hash === `#${e.target.id}`));
+}), { rootMargin: "-15% 0px -75% 0px" });
+document.querySelectorAll("main>section").forEach((s) => io.observe(s));
+</script>
+</body>
+</html>
