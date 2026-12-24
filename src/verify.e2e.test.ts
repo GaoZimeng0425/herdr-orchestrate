@@ -704,3 +704,84 @@ test("a plan whose tasks each bring their own verify is told it could have a tot
   rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A", "bun test")}${task("B", "bun test")}`);
   expect(rig.orch("plan", "r").out).not.toContain("总的 verify");
 });
+
+test("after the first overall review, the next one only looks at what changed since", () => {
+  setup();
+  const two = [task("A", "true"), task("B", "true")];
+  plan(GOALS, ...two);
+  finish("A");
+  finish("B");
+  expect(verify().err).toBe("");
+  expect(rig.store("briefs/final-1.md")).not.toContain("上次整体评审");
+  const first = finalSha();
+  // 说要修：修好以后的那次，知道上次评到哪、报了什么
+  verdict("final", 1, first, MAJOR);
+  plan(GOALS, ...two, task("C", "true", ["A", "B"]));
+  finish("C");
+  expect(verify().err).toBe("");
+  const second = finalSha();
+  const brief = rig.store("briefs/final-2.md");
+  expect(brief).toContain(`${rig.repo}/.orch/r/results/final-reviewer-1.json`);
+  expect(brief).toContain(`git diff ${first} ${second}`);
+  expect(rig.sh(["git", "diff", "--name-only", first, second]).out).toBe("C.txt\n");
+  // 通过以后主线又往前走：接着上次的，不从第一次算起
+  verdict("final", 2, second);
+  rig.sh(["sh", "-c", "echo m > m.txt && git add m.txt && git commit -q -m m"]);
+  expect(verify().err).toBe("");
+  const third = rig.store("briefs/final-3.md");
+  expect(third).toContain("results/final-reviewer-2.json");
+  expect(third).toContain(`git diff ${second} ${finalSha()}`);
+  expect(third).not.toContain("results/final-reviewer-1.json");
+});
+
+test("a changed goal on the same code sends only the goals that changed back to be checked", () => {
+  setup();
+  const two = [task("A", "true"), task("B", "true")];
+  plan(GOALS, ...two);
+  finish("A");
+  finish("B");
+  verify();
+  verdict("final", 1, finalSha());
+  plan(GOALS, '[[acceptance]]\nid = "G2"\ntext = "退出后看不到"\ntasks = ["A"]\n', ...two);
+  expect(verify().err).toBe("");
+  const brief = rig.store("briefs/final-2.md");
+  expect(brief).toContain("results/final-reviewer-1.json");
+  expect(brief).toContain("代码没变");
+});
+
+test("an overall review that never got to judge is not leaned on", () => {
+  setup();
+  plan(GOALS, task("A", "true"), task("B", "true"));
+  finish("A");
+  finish("B");
+  verify();
+  rig.put(".orch/r/results/final-reviewer-1.json", JSON.stringify({ task: "final", role: "reviewer", outcome: "succeeded", verdict: "verifier-blocked", head_sha: finalSha(), findings: [], coverage: [{ n: 1, status: "unverifiable", reason: "没有设备" }] }));
+  rig.orch("result", "r", "final", "reviewer");
+  expect(rig.ledger().at(-1)?.conclusion).toBe("blocked");
+  expect(verify().err).toBe("");
+  expect(rig.store("briefs/final-2.md")).toContain("ACCEPTANCE");
+  expect(rig.store("briefs/final-2.md")).not.toContain("上次整体评审");
+});
+
+test("a last reviewer that is blocked by the environment again and again is not started forever", () => {
+  setup();
+  rig.put(".orch.toml", "[implementer]\nskills = []\n[reviewer]\nskills = []\n[explorer]\nskills = []\n[defaults]\nmax_attempts = 2\n");
+  plan(GOALS, task("A", "true"), task("B", "true"));
+  finish("A");
+  finish("B");
+  const blocked = (n: number) => {
+    rig.put(`.orch/r/results/final-reviewer-${n}.json`, JSON.stringify({ task: "final", role: "reviewer", outcome: "succeeded", verdict: "verifier-blocked", head_sha: finalSha(), findings: [], coverage: [{ n: 1, status: "unverifiable", reason: "没有设备" }] }));
+    rig.orch("result", "r", "final", "reviewer");
+  };
+  expect(verify().err).toBe("");
+  blocked(1);
+  expect(verify().err).toBe("");
+  blocked(2);
+  expect(verify().err).toContain("max_attempts");
+  expect(reviewers()).toBe(2);
+  // 用户说接着来：重新数
+  expect(rig.orch("mark", "r", "final", "failed").code).toBe(0);
+  expect(rig.orch("mark", "r", "final", "ready").code).toBe(0);
+  expect(verify().err).toBe("");
+  expect(reviewers()).toBe(3);
+});

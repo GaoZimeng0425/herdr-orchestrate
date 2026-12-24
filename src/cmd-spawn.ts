@@ -201,8 +201,9 @@ export function cmdSpawn(args: Args): void {
   // 放在建 worktree 之前：取不到就直接报错，不留下一个空 worktree
   const tree = p.review ? reviewedTree(place, p.review.sha) : undefined;
   const last = currentWorkers(prevTask).findLast((w) => w.role === p.roleName);
-  // 评审者没交结果就退出，是这次没评成，不是这个任务做失败了，评审轮数会管住它。整体验证不数轮数，在这里数，不然会一直重起
-  const died = (!isReview(p.role) || whole) && last !== undefined && last.owes !== undefined && !last.closed && !last.cut && hasExited(last.address);
+  const left = last !== undefined && last.owes !== undefined && !last.closed && !last.cut && hasExited(last.address);
+  // 评审者没评成（退出了、被环境挡住），不是这个任务做失败了，评审轮数会管住它。整体验证不数轮数，在这里数，不然会一直重起
+  const died = whole ? left || last?.recorded?.conclusion === "blocked" : left && !isReview(p.role);
   const { retry, fresh } = admit(p.repo, p.runName, p.cfg, {
     task: p.task, role: p.roleName, machine: place.machine, review: isReview(p.role), readOnly: p.role.read_only,
     retry: p.bool.has("retry"), died, allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,

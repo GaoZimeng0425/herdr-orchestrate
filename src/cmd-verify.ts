@@ -188,6 +188,22 @@ function doneLine(j: Job, t: PlanTask): string {
   return `            做完的：${t.id}「${t.title}」${review ? `，评审过的提交 ${review.sha}` : ""}${file ? `，评审结果 ${file}` : ""}${review?.accepted ? `。协调者确认通过，和评审结果不一致的以这里为准：${flat(review.accepted)}` : ""}`;
 }
 
+/** 真的逐条评过的结论。被环境挡住、目录被动过的不能拿来引用。 */
+const JUDGED = ["pass", "fix", "accepted"];
+
+/** 上次整体评审评到哪、结果在哪。完整的只做一次，之后只核对变了的：不告诉它，每多一个提交就从头再评一遍。 */
+function sinceLast(j: Job, sha: string): readonly string[] {
+  const last = lastReview(j.ledger, FINAL, (c) => JUDGED.includes(c));
+  const file = last?.file ? `${j.dir}/${last.file}` : "";
+  if (!last || !existsSync(file) || fullShaAt(j.place, last.sha) === undefined) return [];
+  return [
+    `            上次整体评审评的是 ${last.sha}，结果在 ${file}${last.accepted ? `。协调者确认通过，和它不一致的以这里为准：${flat(last.accepted)}` : ""}。这次接着它，只核对变了的：`,
+    last.sha === sha
+      ? "            代码没变，变的是标准：新加的、改过文字的才核对；文字和上次一样、上次判过 pass 的，evidence 引用上次的结果文件（按文字对，编号可能变了）"
+      : `            先看上次的 blocker 和 major 修好没有，再看两次之间的改动：git diff ${last.sha} ${sha}。它碰到的标准（包括标准靠的代码又调用了它的）重新走；没碰到、上次判过 pass 的，evidence 引用上次的结果文件，写明怎么确认没碰到（按文字对，编号可能变了）`,
+  ];
+}
+
 /** 给评审者的 brief：验收点就是计划里的整体验收标准。 */
 function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: readonly string[], notes: readonly string[], start: string | undefined): string {
   return [
@@ -202,6 +218,7 @@ function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: re
     "ACCEPTANCE",
     ...goalLines(j.plan),
     "VERIFY      重点是合在一起才会出的问题：要几个任务的代码接起来才成立的标准，真的走一遍用户会走的路径，不只看各任务的测试",
+    ...sinceLast(j, final.sha),
     `            单个任务的评审已经走过的标准，先看合起来以后有没有别的改动碰过那块代码、或者它调用的代码：git diff <评审过的提交> ${final.sha} -- <那些文件>。都没碰过就引用那份评审结果，evidence 写它的路径和这条命令的输出，不用重走`,
     ...cmds.map((c) => `            ${ranLine(j, c)}`),
     ...notRerun(j.plan, j.units).map((t) => `            计划里写了总的 verify，${t.id} 自己的这条没有单独重跑，总的没盖住才补跑：${flat(t.verify)}`),

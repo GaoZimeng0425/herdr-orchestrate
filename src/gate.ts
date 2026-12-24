@@ -73,7 +73,7 @@ export interface Ask {
   readonly review: boolean;
   readonly readOnly: boolean;
   readonly retry: boolean;
-  /** 上一个同角色的没交结果就退出了 */
+  /** 上一个同角色的没交结果就退出了；整体验证的评审者被环境挡住、没评成的也算 */
   readonly died: boolean;
   readonly allowOverlap: boolean;
   /** 起之前看到这个任务有几个同角色的 worker：拿到锁时多了，就是另一个命令刚起过 */
