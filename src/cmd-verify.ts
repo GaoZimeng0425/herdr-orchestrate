@@ -5,14 +5,17 @@ import { branchFrom, dropBranch, isAncestor, type Advice, type Part } from "./ba
 import type { Config } from "./config";
 import { Exit, HOME, fullShaAt, loadConfig, loadPlan, loadUnits, need, repoRoot, unitsText } from "./context";
 import { hasExited } from "./gone";
-import { lastVerdict } from "./ledger";
+import { lastReview, lastVerdict } from "./ledger";
 import { TIMED_OUT } from "./limited";
 import { acceptanceItems } from "./brief";
-import { DONE_STATES, FINAL, parseUnits, type Plan, type Unit } from "./plan";
+import { fill } from "./naming";
+import { DONE_STATES, FINAL, parseUnits, type Plan, type PlanTask, type Unit } from "./plan";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
+import { mustNotDisturb } from "./shared-dir";
 import { contentAt, snapshotAt } from "./snapshot";
 import { loadState, storeDir, updateState, type FinalState, type RunState, type Worker } from "./state";
-import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, landedWhole, mainApart, reviewOf, same, startOf, strayTasks, verifyingIn, wholeOf } from "./whole";
+import { BUN } from "./sys";
+import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, landedWhole, mainApart, notRerun, reviewOf, same, startOf, strayTasks, verifyingIn, wholeOf } from "./whole";
 
 // 整体验证：每个任务是在自己的分支上单独验过的，合在一起能不能用，要合起来再验一次。
 // 分两步：合好以后跑每个任务的 verify；都过了，起一个评审者逐条核对计划里的整体验收标准。
@@ -55,9 +58,11 @@ const advice = (mainSha: string | undefined, main: Part, notes: readonly string[
 });
 
 /** 目录里有别人的东西：不拿它算数，也不删。 */
-function mustBeOurs(place: Place, final: FinalState): void {
-  const foreign = foreignIn(place, final);
+function mustBeOurs(j: Job, final: FinalState): void {
+  const foreign = foreignIn(j.place, final);
   if (foreign.length === 0) return;
+  // 正在里面评审的人跑测试也会留下东西：等他交了再说，别叫人删
+  mustNotDisturb(loadState(j.repo, j.run), FINAL, final.worktree, undefined);
   throw new Exit(1, [
     `${final.worktree} 里有不是 orch 弄的东西，不能拿它算数，也不替你删：`,
     ...foreign.map((l) => `  ${l}`),
@@ -92,7 +97,7 @@ function assemble(j: Job, parts: readonly Part[], notes: readonly string[]): Fin
     // 这个分支和目录只有 orch 写。对不上就是别人动过，不替他删
     if (head !== undefined && head !== (old?.sha || undefined)) throw new Exit(1, `分支 ${branch} 不是 orch 上次合出来的样子（现在是 ${short(head)}），不动它。要留的先另起一个分支指过去；不要了就删掉（git worktree remove --force ${worktree}；git branch -D ${branch}），再来一次`);
     if (there && (!old?.sha || old.worktree !== worktree)) throw new Exit(1, `${worktree} 已经存在，不是 orch 合出来的，不动它`);
-    if (there && old) mustBeOurs(place, old);
+    if (there && old) mustBeOurs(j, old);
     if (old && head !== undefined && same(inputs, old.inputs)) {
       if (there) return old;
       // 目录清理掉了：提交还是那个，核对过的照样算；命令要在新目录里重跑
@@ -102,12 +107,13 @@ function assemble(j: Job, parts: readonly Part[], notes: readonly string[]): Fin
       return again;
     }
   }
+  if (there) mustNotDisturb(loadState(j.repo, j.run), FINAL, worktree, undefined);
   if (there || head !== undefined) dropBranch(place, worktree, branch);
   const draft: FinalState = { inputs, sha: "", ...(mainSha ? { main: mainSha } : {}), branch, worktree, passed: [] };
   // 先记下来再动手：合到一半被打断，下次认得出这是自己的半成品
   save({ ...draft, merging: true });
   try {
-    branchFrom(place, worktree, branch, parts, advice(mainSha, parts[0]!, notes));
+    branchFrom(place, worktree, branch, parts, (task) => fill(j.cfg.defaults.merge_message, { task, run: j.run }), advice(mainSha, parts[0]!, notes));
   } catch (e) {
     // 里面只有半成品（比如 git 的钩子报了错），撤干净
     dropBranch(place, worktree, branch);
@@ -121,6 +127,8 @@ function assemble(j: Job, parts: readonly Part[], notes: readonly string[]): Fin
 }
 
 const LIMITED = `${import.meta.dir}/limited.ts`;
+/** 一条命令的输出存在哪。名字跟着命令走，不跟着序号：计划改了，序号会错开。 */
+const logOf = (j: Job, cmd: string): string => `${j.dir}/results/${FINAL}-check-${Bun.hash(cmd).toString(36).slice(-6)}.log`;
 const tail = (log: string): readonly string[] => readFileSync(log, "utf8").trimEnd().split("\n").slice(-20).map((l) => `  ${l}`);
 
 /** 在合好的目录里跑一条命令，输出全写进日志。跑完马上记，中途被打断的下次接着跑。 */
@@ -128,7 +136,7 @@ function check(j: Job, final: FinalState, cmd: string, log: string): "passed" | 
   const fd = openSync(log, "w");
   const seconds = j.cfg.defaults.verify_minutes * 60;
   const began = Date.now();
-  const p = Bun.spawnSync([process.execPath, LIMITED, String(seconds), cmd], { cwd: final.worktree, stdout: fd, stderr: fd, stdin: "ignore" });
+  const p = Bun.spawnSync([...BUN, LIMITED, String(seconds), cmd], { cwd: final.worktree, stdout: fd, stderr: fd, stdin: "ignore" });
   closeSync(fd);
   const late = p.exitCode === TIMED_OUT && Date.now() - began >= seconds * 1000;
   const left = { ...snapshotAt(j.place, final.worktree), content: contentAt(final.worktree) };
@@ -140,9 +148,11 @@ function check(j: Job, final: FinalState, cmd: string, log: string): "passed" | 
 function runChecks(j: Job, final: FinalState): readonly string[] {
   const tasks = doneTasks(j.plan, j.units);
   const cmds = commandsOf(j.plan, j.units);
-  cmds.forEach((cmd, i) => {
+  // 有人正在里面评审：再跑命令会和他跑的互相干扰，留下的文件也会让他的结论作废
+  if (cmds.some((cmd) => !final.passed.includes(cmd))) mustNotDisturb(loadState(j.repo, j.run), FINAL, final.worktree, undefined);
+  cmds.forEach((cmd) => {
     if (final.passed.includes(cmd)) return;
-    const log = `${j.dir}/results/${FINAL}-check-${i + 1}.log`;
+    const log = logOf(j, cmd);
     process.stdout.write(`跑 ${cmd}\n`);
     const end = check(j, final, cmd, log);
     if (end === "passed") return;
@@ -152,15 +162,22 @@ function runChecks(j: Job, final: FinalState): readonly string[] {
       "先看是卡住了还是本来就这么久：卡住了的查原因；本来就久的，在项目 .orch.toml 的 [defaults] 里把 verify_minutes 调大，再运行一次",
     ].join("\n"));
     const from = tasks.filter((t) => t.verify === cmd).map((t) => t.id);
+    const [what, next] = cmd === j.plan.verify
+      ? ["计划里总的 verify", `先分清是环境（缺依赖、缺配置文件：写进计划的 setup）、命令写得不对，还是代码的错。是代码的错，${fixHint(final.main)}`]
+      : from.length > 0
+        ? [`${from.join("、")} 的 verify，单独在自己分支上是过的`, `先分清是环境（缺依赖、缺配置文件：写进计划的 setup），还是几个任务碰在一起出的错。是代码的错，${fixHint(final.main)}`]
+        : ["计划里的 setup", "多半是环境或 setup 写得不对，改好再运行一次 orch verify"];
     throw new Exit(1, [
-      `合在一起以后没过：${cmd}（${from.length > 0 ? `${from.join("、")} 的 verify，单独在自己分支上是过的` : "计划里的 setup"}）`,
+      `合在一起以后没过：${cmd}（${what}）`,
       `目录 ${final.worktree}，完整输出 ${log}，最后几行：`,
       ...tail(log),
-      from.length > 0 ? `先分清是环境（缺依赖、缺配置文件：写进计划的 setup），还是几个任务碰在一起出的错。是代码的错，${fixHint(final.main)}` : "多半是环境或 setup 写得不对，改好再运行一次 orch verify",
+      next,
     ].join("\n"));
   });
   return cmds;
 }
+
+const flat = (cmd: string): string => cmd.replace(/\s+/g, " ");
 
 /** 没做成的，和它的代码在不在里面：后面的任务可能已经接在它上面了。 */
 function lostLines(j: Job, lost: readonly Unit[], sha: string): readonly string[] {
@@ -171,21 +188,30 @@ function lostLines(j: Job, lost: readonly Unit[], sha: string): readonly string[
   });
 }
 
+/** 一个做完的任务评的是哪个提交、结果在哪：单个任务验过的，最后的评审者照着引用，不用再走一遍。 */
+function doneLine(j: Job, t: PlanTask): string {
+  const review = lastReview(j.ledger, t.id);
+  const file = review?.file && existsSync(`${j.dir}/${review.file}`) ? `${j.dir}/${review.file}` : undefined;
+  return `            做完的：${t.id}「${t.title}」${review ? `，评审过的提交 ${review.sha}` : ""}${file ? `，评审结果 ${file}` : ""}${review?.accepted ? `。协调者确认通过，和评审结果不一致的以这里为准：${flat(review.accepted)}` : ""}`;
+}
+
 /** 给评审者的 brief：验收点就是计划里的整体验收标准。 */
 function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: readonly string[], notes: readonly string[], start: string | undefined): string {
   return [
     `GOAL        核对整个编排做出来的东西：${j.plan.goal.replace(/\s+/g, " ")}`,
     "SCOPE       只读，不改任何文件",
-    `CONTEXT     提交 ${final.sha} 是当前主线加上所有做完的任务合起来的。各任务已经单独评过，不用重评；这次看合在一起以后，下面每条标准成不成立，以及任务之间接得对不对`,
+    `CONTEXT     提交 ${final.sha} 是当前主线加上所有做完的任务合起来的，就在目录 ${final.worktree}。各任务已经单独评过，不用重评；这次看合在一起以后，下面每条标准成不成立，以及任务之间接得对不对`,
     `            全部改动：git diff ${mustAt(j.place, ["git", "-C", j.place.repo, "rev-parse", "HEAD"])} ${final.sha}（已经合进主线的不在里面）`,
     ...(start ? [`            这轮编排从 ${start} 开始，已经合进主线的也要看：git diff ${start} ${final.sha}。这之后进来的，有问题照常定级；${start.slice(0, 12)} 里就有的才算「原来就有」`] : []),
-    ...doneTasks(j.plan, j.units).map((t) => `            做完的：${t.id}「${t.title}」`),
+    ...doneTasks(j.plan, j.units).map((t) => doneLine(j, t)),
     ...lost.map((l) => `            没做成的：${l}。靠它才成立的标准照实判 fail`),
     ...notes.map((n) => `            ${n}`),
     "ACCEPTANCE",
     ...goalLines(j.plan),
-    "VERIFY      按上面每条标准，真的走一遍用户会走的路径，不只看各任务的测试",
-    ...cmds.map((c) => `            这条已经在合好的目录里跑过、通过了：${c.replace(/\s+/g, " ")}`),
+    "VERIFY      重点是合在一起才会出的问题：要几个任务的代码接起来才成立的标准，真的走一遍用户会走的路径，不只看各任务的测试",
+    `            单个任务的评审已经走过的标准，先看合起来以后有没有别的改动碰过那块代码：git diff <评审过的提交> ${final.sha} -- <那些文件>。没碰过就引用那份评审结果，evidence 写它的路径和这条命令的输出，不用重走`,
+    ...cmds.map((c) => `            orch 已经在这个提交上跑过、通过了，不用重跑，输出在 ${logOf(j, c)}：${flat(c)}`),
+    ...notRerun(j.plan, j.units).map((t) => `            计划里写了总的 verify，${t.id} 自己的这条没有单独重跑，总的没盖住才补跑：${flat(t.verify)}`),
   ].join("\n") + "\n";
 }
 
@@ -250,7 +276,8 @@ function verify(read: () => Job): void {
   const j = read();
   checkEnded(j);
   if (!same(inputsOf(wholeOf(j.place, j.plan, j.units, j.ledger).parts, j.plan), final.inputs) || !same(commandsOf(j.plan, j.units), cmds)) throw new Exit(1, "跑验证的时候任务、计划或主线变了，刚验的不算数，再运行一次");
-  say(`${cmds.length} 条命令在合好的代码上都过了`);
+  const left = notRerun(j.plan, j.units).map((t) => t.id);
+  say(`${cmds.length} 条命令在合好的代码上都过了${left.length > 0 ? `。跑的是计划里总的 verify，${left.join("、")} 自己的没有单独重跑` : ""}`);
 
   const count = j.plan.acceptance.length;
   if (count === 0) return say(`计划里没有整体验收标准，不用再核对：整体验证通过${reminder(notes)}`);

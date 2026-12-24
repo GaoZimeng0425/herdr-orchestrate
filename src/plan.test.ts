@@ -83,6 +83,12 @@ describe("parsePlan", () => {
     expect(problemsOf(plan([task("a")], "\n"))).toContain("goal：");
   });
 
+  test("a command for the whole is optional, and has to be a command", () => {
+    expect(planOf(plan([task("a")])).verify).toBe("");
+    expect(planOf(plan([task("a")], 'goal = "x"\nverify = "make test"\n')).verify).toBe("make test");
+    expect(problemsOf(plan([task("a")], 'goal = "x"\nverify = ""\n'))).toContain("verify：");
+  });
+
   test("a bad id is refused, saying what an id may contain", () => {
     expect(problemsOf(plan([task("a b")]))).toContain('tasks[0]（a b）：id 是 "a b"');
   });

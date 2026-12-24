@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { Config } from "./config";
 import { isReview } from "./context";
 import { deciding, startingIn } from "./gate";
@@ -23,7 +24,7 @@ export function nextStep(cfg: Config, s: RunState, units: string, task: string):
   const role = owner?.role ?? row.role ?? "<角色>";
   const review = latestOf(reviewers(cfg, latest)).at(-1);
   const respawn = (extra: string) => `orch spawn ${s.run} ${task} ${role}${extra} --brief <新 brief>`;
-  const judge = `orch spawn ${s.run} ${task} ${review?.role ?? "reviewer"} --sha <最新的提交> --task-brief ${storeDir(s.repo, s.run)}/${row.brief} --brief <评审 brief>`;
+  const judge = `orch spawn ${s.run} ${task} ${review?.role ?? "reviewer"} --sha <最新的提交> --task-brief ${resolve(storeDir(s.repo, s.run), row.brief ?? "")} --brief <评审 brief>`;
   if (row.state === "running") {
     if (!owner?.recorded) return `没有人在做，也没交过结果：${respawn("")}`;
     if (owner.recorded.failed) return `${role} 报了失败：按 failure.md 的重试表重派，${respawn(" --retry")}`;

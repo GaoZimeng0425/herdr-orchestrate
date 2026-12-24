@@ -57,7 +57,7 @@ export function reviewBase(place: Place, recorded: string, sha: string): string 
 /** 合不拢时说什么：给任务建分支和整体验证，下一步不一样。 */
 export interface Advice {
   readonly lost: (names: readonly string[]) => string;
-  /** all 是要合的全部，at 是合到哪个时出的事，why 是冲突的文件或 git 的报错 */
+  /** all 是要合的全部，at 是合到哪个时出的事，why 是冲突的文件 */
   readonly conflict: (all: readonly Required<Part>[], at: Required<Part>, why: string) => string;
 }
 
@@ -83,15 +83,21 @@ export function dropBranch(place: Place, dir: string, branch: string): void {
   runAt(place, ["git", "-C", place.repo, "branch", "-D", branch]);
 }
 
-/** 在要接的代码上建分支。要接的不止一个就先合起来；合不拢的撤干净再报，不留半截。 */
-export function branchFrom(place: Place, dir: string, branch: string, parts: readonly Part[], say: Advice = forTask(place)): void {
+/** 在要接的代码上建分支。要接的不止一个就先合起来；合不拢的撤干净再报，不留半截。message 给出合并某一个时的提交说明。 */
+export function branchFrom(place: Place, dir: string, branch: string, parts: readonly Part[], message: (name: string) => string, say: Advice = forTask(place)): void {
   const [first, ...rest] = tips(place, parts, say);
   mustAt(place, ["git", "-C", place.repo, "worktree", "add", dir, "-b", branch, ...(first ? [first.sha] : [])]);
   for (const p of rest) {
-    const merged = runAt(place, ["git", "-C", dir, "merge", "--no-ff", "--no-edit", "-m", `接上 ${p.name}`, p.sha]);
+    // 关掉 rerere.autoupdate：它把以前解过的冲突自动填好，合并照样算没成，却查不到冲突的文件
+    const merged = runAt(place, ["git", "-C", dir, "-c", "rerere.autoupdate=false", "merge", "--no-ff", "--no-edit", "-m", message(p.name), p.sha]);
     if (merged.code === 0) continue;
     const files = runAt(place, ["git", "-C", dir, "diff", "--name-only", "--diff-filter=U"]).out.split("\n").filter(Boolean);
     dropBranch(place, dir, branch);
-    throw new Exit(1, say.conflict([first!, ...rest], p, files.length > 0 ? `冲突了：${files.join("、")}` : `失败了：${merged.err || merged.out}`));
+    // 没有冲突的文件，代码是合得上的，只是没提交成：加一个合并任务也没用
+    if (files.length === 0) throw new Exit(1, [
+      `合到 ${p.name} 时没有冲突，但 git 没提交成：${merged.err || merged.out}`,
+      `多半是仓库的提交钩子拦下的。它不认「${message(p.name)}」这样的提交说明，就照它的格式在项目 .orch.toml 的 [defaults] 里写 merge_message（占位符 {task} {run}）；是别的原因，照上面的报错处理。弄好再来一次`,
+    ].join("\n"));
+    throw new Exit(1, say.conflict([first!, ...rest], p, `冲突了：${files.join("、")}`));
   }
 }

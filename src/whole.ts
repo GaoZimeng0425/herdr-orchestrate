@@ -88,7 +88,10 @@ export function foreignIn(place: Place, final: FinalState): readonly string[] {
 }
 
 export const doneTasks = (plan: Plan, units: readonly Unit[]): readonly PlanTask[] => plan.tasks.filter((t) => plan.writers.has(t.id) && DONE_STATES.includes(units.find((u) => u.id === t.id)?.state ?? ""));
-export const commandsOf = (plan: Plan, units: readonly Unit[]): readonly string[] => [...new Set([...(plan.setup ? [plan.setup] : []), ...doneTasks(plan, units).map((t) => t.verify)])];
+/** 整体验证要跑的命令。计划里写了总的 verify 就只跑它：几个任务的命令往往互相包含，逐个跑等于把同一批测试跑几遍。 */
+export const commandsOf = (plan: Plan, units: readonly Unit[]): readonly string[] => [...new Set([...(plan.setup ? [plan.setup] : []), ...(plan.verify ? [plan.verify] : doneTasks(plan, units).map((t) => t.verify))])];
+/** 有了总的 verify，没有单独重跑的那些任务：总命令盖没盖住它们，程序看不出来，要说出来。 */
+export const notRerun = (plan: Plan, units: readonly Unit[]): readonly PlanTask[] => doneTasks(plan, units).filter((t) => !commandsOf(plan, units).includes(t.verify));
 
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 export const goalLines = (plan: Plan): readonly string[] => plan.acceptance.map((g) => `- ${oneLine(g.text)}`);

@@ -196,3 +196,30 @@ test("a run started before this was recorded is reviewed as before", () => {
   expect(rig.hcCalls()).toContain(`git diff ${a} ${b}`);
   expect(rig.hcCalls()).not.toContain(START);
 });
+
+test("a commit hook that refuses the merge says so, instead of sending a worker to merge", () => {
+  rig.sh(["sh", "-c", "printf '#!/bin/sh\\ngrep -q ^接上 \"$1\" && { echo 格式不对; exit 1; }; exit 0\\n' > .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg"]);
+  finish("A", "src/a/a.txt");
+  finish("D", "src/d/d.txt");
+  const r = build("E");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("merge_message");
+  expect(r.err).not.toContain("让 worker 来合");
+  expect(rig.sh(["git", "branch", "--list", "orch/r/E"]).out).toBe("");
+  rig.put(".orch.toml", '[implementer]\nskills = []\n[reviewer]\nskills = []\n[explorer]\nskills = []\n[defaults]\nmerge_message = "chore: merge {task}"\n');
+  expect(build("E").err).toBe("");
+  expect(has("E", "src/d/d.txt")).toBe(true);
+});
+
+test("a conflict git has seen before is still a conflict, not the hook's fault", () => {
+  finish("A", "same.txt", "一");
+  finish("D", "same.txt", "二");
+  for (const key of ["rerere.enabled", "rerere.autoupdate"]) rig.sh(["git", "config", key, "true"]);
+  // 以前解过一次，git 记住了
+  rig.sh(["sh", "-c", "git checkout -q -b try orch/r/A && { git merge orch/r/D; echo 合 > same.txt; git add -A; git commit -q -m t; git checkout -q main; }"]);
+  const r = build("E");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("same.txt");
+  expect(r.err).toContain("让 worker 来合");
+  expect(r.err).not.toContain("merge_message");
+});

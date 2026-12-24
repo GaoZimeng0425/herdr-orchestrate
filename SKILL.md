@@ -18,6 +18,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 - 写出**完成条件**，要能数：「5 个任务全部 verified，且按落地方式交付」。
 - 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验证命令，第 2 步写进计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。每个任务的验收点写在它自己的 brief 里（ACCEPTANCE 栏，见 brief.md），评审按它逐条核对。
+- 不加「合到一起」「整体回归」「凑成一个 PR」这类任务：第 5 步的 `orch verify` 就是做这个的，加了等于同样的测试和评审多做一遍。要分批交付的，每批单独一个编排。
 - 一个 agent 在本会话里就能做完的，**不编排**：告诉用户，直接做。
 - 定级别：配置里没有 `defaults.mode` 时，问用户这一个问题「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
 - 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（全部做完、整体验证通过，再由你一次合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。
@@ -74,7 +75,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 先验合在一起的样子，再合进主线，所以按下面的顺序做：
 
 1. **清理 minor**：以「原来就有」开头的、标明「范围外」的不在这里修，列进汇报，值得修的另立任务。其余的，全部任务 verified 后，`followups.md` 里有条目，就按任务分组派 implementer 一次修完，每组只评一次。修不修：`standing.md` 写了「minor 必修」就必修；否则 plan 问用户，auto、bypass 自己判断值不值得，修与不修都列进汇报。
-2. **整体验证**：minor 清理完以后（先验再清理的，代码变了还得重验），在自己的终端里运行 `orch verify <run>`（Bash 工具的 `timeout` 给 600000）。它把评审通过的提交和当前主线合到一起，跑每个任务的 `verify`，都过了再起一个评审者逐条核对整体验收标准；接着照常 `orch wait`、`orch result <run> final reviewer`。合不拢、没过、要修的，照它的提示加一个修复任务，验过以后再运行一次。细节见 `<R>/references/landing.md`「整体验证」。
+2. **整体验证**：minor 清理完以后（先验再清理的，代码变了还得重验），在自己的终端里运行 `orch verify <run>`（Bash 工具的 `timeout` 给 600000）。它把评审通过的提交和当前主线合到一起，跑计划里总的 `verify`（没写就跑每个任务的），都过了再起一个评审者逐条核对整体验收标准；接着照常 `orch wait`、`orch result <run> final reviewer`。合不拢、没过、要修的，照它的提示加一个修复任务，验过以后再运行一次。细节见 `<R>/references/landing.md`「整体验证」。
 3. **落地**：整体验证通过以后，按第 1 步定的方式，照 `<R>/references/landing.md` 做。没通过的不合进主线。
 
 ### 6. 收尾

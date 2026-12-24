@@ -75,3 +75,8 @@ test("spawn takes every documented option, and a review can run next to its impl
   expect(again.code).toBe(1);
   expect(again.err).toContain("已经送达过");
 });
+
+test("orch runs the same in a project whose bun settings are broken", () => {
+  rig.put("bunfig.toml", 'preload = ["./not-there.ts"]\n');
+  expect(rig.orch("init", "r", "--mode", "auto").err).toBe("");
+});

@@ -34,7 +34,7 @@ interface Made {
   readonly missing?: readonly Part[];
 }
 
-function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined, parts: () => ReturnType<typeof partsFor>): Made {
+function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: string, base: string | undefined, sha: string | undefined, parts: () => ReturnType<typeof partsFor>, message: (name: string) => string): Made {
   if (mode === "none" || mode === "task") return {};
   const repo = place.repo;
   if (runAt(place, ["test", "-e", dir]).code === 0) {
@@ -54,7 +54,7 @@ function makeWorktree(place: Place, mode: Worker["mode"], dir: string, branch: s
   }
   const before = parts();
   if (base) mustAt(place, ["git", "-C", repo, "worktree", "add", dir, "-b", branch, base]);
-  else branchFrom(place, dir, branch, before);
+  else branchFrom(place, dir, branch, before, message);
   const start = mustAt(place, ["git", "-C", dir, "rev-parse", "HEAD"]);
   const missing = base ? missingFrom(place, before, start) : [];
   return { base: start, ...(missing.length > 0 ? { missing } : {}) };
@@ -185,12 +185,13 @@ export function cmdSpawn(args: Args): void {
   const dir = shared ?? (mode === "none" ? place.repo
     : mode === "detached" ? `${baseDir}-${p.roleName}${attempt > 1 ? `-${attempt}` : ""}`
     : baseDir);
-  if (mode === "branch") mustNotDisturb(state0, p.task, dir, place.machine);
+  if (mode !== "detached" || whole) mustNotDisturb(state0, p.task, whole ? state0.final!.worktree : dir, place.machine);
   // 按评审校验的角色记下被评提交的 tree，orch result 用它认出「修了又绕回原样」。提交本身 prepare 里已经查实了；
   // 放在建 worktree 之前：取不到就直接报错，不留下一个空 worktree
   const tree = p.review ? reviewedTree(place, p.review.sha) : undefined;
   const last = currentWorkers(prevTask).findLast((w) => w.role === p.roleName);
-  const died = last !== undefined && last.owes !== undefined && !last.closed && !last.cut && hasExited(last.address);
+  // 评审者没交结果就退出，是这次没评成，不是这个任务做失败了
+  const died = !isReview(p.role) && last !== undefined && last.owes !== undefined && !last.closed && !last.cut && hasExited(last.address);
   const { retry, fresh } = admit(p.repo, p.runName, p.cfg, {
     task: p.task, role: p.roleName, machine: place.machine, review: isReview(p.role), readOnly: p.role.read_only,
     retry: p.bool.has("retry"), died, allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,
@@ -199,7 +200,7 @@ export function cmdSpawn(args: Args): void {
   const branch = fill(p.cfg.defaults.branch, vars);
   const made = makeWorktree(place, mode, dir, branch, p.opt.base?.[0], p.opt.sha?.[0], () => (state0.tracked && state0.planned
     ? partsFor(place, loadPlan(p.repo, p.runName), loadUnits(p.repo, p.runName), readFileSync(`${storeDir(p.repo, p.runName)}/ledger.tsv`, "utf8"), p.task)
-    : []));
+    : []), (task) => fill(p.cfg.defaults.merge_message, { task, run: p.runName }));
   try {
     launch(p, { title, attempt, dir, mode, branch, tree, retry, fresh, made });
   } catch (e) {

@@ -7,7 +7,7 @@ import { unitRow } from "./ledger";
 import { placeFor, runAt } from "./remote";
 import { resultName } from "./results";
 import { currentWorkers, loadState, storeDir, type RunState, type Worker } from "./state";
-import { run } from "./sys";
+import { BUN, run } from "./sys";
 import { resultProblem } from "./verdict";
 
 // 实现者交了合格的结果，下一步固定是起评审：要评的提交、任务 brief、写到哪，账本里都有，不用叫醒协调者。
@@ -41,7 +41,7 @@ export function onlyReviewer(cfg: Config): string | number {
 /**
  * 用单独的进程跑一条 orch 命令。起 worker 占的位置跟着进程走，没起成也会自己让出来。
  */
-export const orchChild = (repo: string, ...args: string[]) => run([process.execPath, `${SKILL_DIR}/bin/orch`, ...args], repo);
+export const orchChild = (repo: string, ...args: string[]) => run([...BUN, `${SKILL_DIR}/bin/orch`, ...args], repo);
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const list = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
@@ -109,6 +109,7 @@ function briefText(s: RunState, job: ReviewJob): string {
     "SCOPE       只读，不改任何文件",
     `CONTEXT     分支 ${job.branch}`,
     `            实现者的结果文件：${dir}/results/${resultName(job.task, job.from.role, job.from.attempt)}。它是自述，要自己核实；deviations 里的决定也要看合不合理，skipped 里跳过的要看影不影响验收点`,
+    `            任务 brief：${job.taskBrief}。它的 VERIFY 栏写了哪条由谁跑、跑几次的，照它`,
     ...(before && existsSync(`${dir}/${before}`) ? [
       `            这是复审。上一轮评的是 ${last!.sha}，结果在 ${dir}/${before}`,
       `            先逐条核对上一轮的 blocker 和 major 修好没有，再看修复带进来的改动：git diff ${last!.sha} ${job.sha}`,

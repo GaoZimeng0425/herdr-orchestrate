@@ -553,3 +553,112 @@ test("the reviewer of the whole is also shown what has already been merged", () 
   expect(reviewers()).toBe(1);
   expect(rig.hcCalls()).toContain(`git diff ${start} ${finalSha()}`);
 });
+
+test("one command for the whole replaces the ones of the tasks, and what it leaves out is said", () => {
+  setup();
+  const count = (name: string) => `echo x >> '${rig.root}/${name}'`;
+  plan(`verify = ${JSON.stringify(`test -e A.txt && test -e B.txt && ${count("whole")}`)}\n`, GOALS, task("A", count("a")), task("B", count("b")));
+  finish("A");
+  finish("B");
+  const r = verify();
+  expect(r.err).toBe("");
+  expect(r.out).toContain("A、B 自己的没有单独重跑");
+  expect(rig.sh(["cat", `${rig.root}/whole`]).out).toBe("x\n");
+  for (const name of ["a", "b"]) expect(existsSync(`${rig.root}/${name}`)).toBe(false);
+  expect(rig.store("briefs/final-1.md")).toContain(`B 自己的这条没有单独重跑，总的没盖住才补跑：${count("b")}`);
+  verdict("final", 1, finalSha());
+  expect(verify().out).toContain("整体验证通过");
+  // 换了总命令，之前跑过的就不够了
+  plan('verify = "false"\n', GOALS, task("A", count("a")), task("B", count("b")));
+  expect(rig.orch("ready", "r").out).toContain("orch verify r");
+  expect(verify().err).toContain("计划里总的 verify");
+});
+
+test("the last reviewer is told what has been run and reviewed already, and where to read it", () => {
+  setup();
+  plan(GOALS, task("A", "echo 跑过了"), task("B", "true"));
+  const a = finish("A");
+  finish("B");
+  rig.orch("accept", "r", "B", "--reason", "看过了");
+  expect(verify().err).toBe("");
+  const brief = rig.store("briefs/final-1.md");
+  expect(brief).toContain(whole());
+  expect(brief).toContain(`评审过的提交 ${a}，评审结果 ${rig.repo}/.orch/r/results/A-reviewer-1.json`);
+  // 协调者确认过的，也找得到评它的那一份，理由一起带上
+  expect(brief).toMatch(/results\/B-reviewer-1\.json。协调者确认通过.*：看过了/);
+  const log = brief.match(/输出在 (\S+\.log)：echo 跑过了/)?.[1] ?? "";
+  expect(rig.sh(["cat", log]).out).toBe("跑过了\n");
+});
+
+test("the directory is left alone while somebody reviews in it", () => {
+  setup();
+  const two = [task("A", "true"), task("B", "true")];
+  plan(GOALS, ...two);
+  finish("A");
+  finish("B");
+  verify();
+  const sha = finalSha();
+  // 主线往前走了要重新合；标准改了要另起一个评审；多了没跑过的命令要在里面跑：都得等
+  rig.sh(["git", "commit", "-q", "--allow-empty", "-m", "n"]);
+  expect(verify().err).toContain("里评审");
+  expect(finalSha()).toBe(sha);
+  expect(rig.sh(["git", "rev-parse", "HEAD"], whole()).out.trim()).toBe(sha);
+  // 它跑测试留下了文件：也是等它，不叫人把目录删了
+  rig.sh(["touch", "left"], whole());
+  expect(verify().err).toContain("里评审");
+  expect(verify().err).not.toContain("worktree remove");
+  rig.sh(["rm", "left"], whole());
+  rig.sh(["git", "reset", "-q", "--soft", "HEAD~1"]);
+  plan(GOALS.replace("自己的名字", "自己的头像"), ...two);
+  expect(verify().err).toContain("里评审");
+  plan(`verify = "echo x > '${rig.root}/ran'"\n`, GOALS, ...two);
+  expect(verify().err).toContain("里评审");
+  expect(existsSync(`${rig.root}/ran`)).toBe(false);
+  expect(reviewers()).toBe(1);
+  // 它交了、读过了，就接着来
+  verdict("final", 1, sha);
+  expect(verify().err).toBe("");
+  expect(existsSync(`${rig.root}/ran`)).toBe(true);
+});
+
+test.each(["none", "detached"])("a reviewer that works from somewhere else (%s) also keeps the directory in place", (where) => {
+  setup();
+  rig.put(".orch.toml", `[implementer]\nskills = []\n[reviewer]\nskills = []\nworktree = "${where}"\n[explorer]\nskills = []\n`);
+  plan(GOALS, task("A", "true"), task("B", "true"));
+  finish("A");
+  finish("B");
+  expect(verify().err).toBe("");
+  const sha = finalSha();
+  rig.sh(["git", "commit", "-q", "--allow-empty", "-m", "n"]);
+  expect(verify().err).toContain("里评审");
+  expect(finalSha()).toBe(sha);
+});
+
+test("what the project keeps for its own programs does not reach the checks", () => {
+  setup();
+  rig.put(".env", "LEAKED=1\n");
+  rig.put("bunfig.toml", 'preload = ["./not-there.ts"]\n');
+  rig.sh(["sh", "-c", "git add -f .env bunfig.toml && git commit -q -m conf"]);
+  plan(task("A", 'test -z "$LEAKED"'));
+  finish("A");
+  const r = verify();
+  expect(r.err).toBe("");
+  expect(r.out).toContain("整体验证通过");
+});
+
+test("a commit hook that refuses the merge is not taken for a conflict, and the message can be changed", () => {
+  setup();
+  rig.sh(["sh", "-c", "printf '#!/bin/sh\\ngrep -q ^接上 \"$1\" && { echo 格式不对; exit 1; }; exit 0\\n' > .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg"]);
+  plan(task("A", "true"), task("B", "true"));
+  finish("A");
+  finish("B");
+  const r = verify();
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("格式不对");
+  expect(r.err).toContain("merge_message");
+  expect(r.err).not.toContain("合不到一起");
+  expect(existsSync(whole())).toBe(false);
+  rig.put(".orch.toml", '[implementer]\nskills = []\n[reviewer]\nskills = []\n[explorer]\nskills = []\n[defaults]\nmerge_message = "chore({run}): merge {task}"\n');
+  expect(verify().err).toBe("");
+  expect(rig.sh(["git", "log", "-1", "--format=%s", "orch/r/final"]).out).toBe("chore(r): merge B\n");
+});

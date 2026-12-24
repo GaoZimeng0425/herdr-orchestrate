@@ -61,6 +61,8 @@ export function cmdResult(args: Args): void {
           `评审结果不合格，不能拿它裁定（${found}）：`,
           ...problems.map((x) => `- ${x}`),
           ...(s.tracked && !otherCommit(parsed, want) ? [amend(repo, s, w, task, found, hash, problems), "它已经不在了，或者补过还是不合格，再重评："] : ["打回重评："]),
+          // 结果没记上账，它还算在里面评审，不关掉就起不了新的
+          ...(w.closed ? [] : [`  hc kill ${w.address}`]),
           `  orch spawn ${runName} ${task} ${roleName} --sha ${w.sha?.slice(0, 12) ?? "<提交>"} --task-brief <任务 brief> --brief <新的评审 brief>`,
         ].join("\n"));
       }

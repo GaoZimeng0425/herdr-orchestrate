@@ -148,6 +148,18 @@ test("a worker that ended without a result counts as a failure, one cut off with
   expect(rig.unit("A")?.attempts).toBe("1");
 });
 
+test("a reviewer that ended without a result is not the task's failure", () => {
+  config("max_attempts = 1");
+  build("A");
+  const sha = commit("A");
+  for (const n of [2, 3, 4]) {
+    expect(review("A", sha).err).toBe("");
+    // 起过的评审者都没了，实现者还在
+    rig.stub("hc", `case "$1 $3" in ${Array.from({ length: n - 1 }, (_, i) => `"get t9${i + 2}"`).join("|")}) exit 3 ;; esac\n${rig.liveHc()}`);
+  }
+  expect(rig.unit("A")?.attempts).toBe("0");
+});
+
 test("one that is still there and is replaced on purpose does not count", () => {
   build("A");
   expect(build("A").code).toBe(0);

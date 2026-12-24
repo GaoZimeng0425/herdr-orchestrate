@@ -25,12 +25,19 @@ export function ledgerLine(r: LedgerRow): string {
   return [r.task, r.branch, r.head_sha, r.verdict, r.conclusion, r.by, r.evidence].map(cell).join("\t");
 }
 
+const rowsOf = (ledger: string, id: string): readonly LedgerRow[] => ledger.split("\n").slice(1).map((l) => l.split("\t")).filter((c) => c[0] === id)
+  .map(([task = "", branch = "", head_sha = "", verdict = "", conclusion = "", by = "", evidence = ""]) => ({ task, branch, head_sha, verdict, conclusion, by, evidence }));
+
 /** 这个任务最近一条结论。 */
-export function lastVerdict(ledger: string, id: string): LedgerRow | undefined {
-  const line = ledger.split("\n").slice(1).findLast((l) => l.split("\t")[0] === id);
-  if (line === undefined) return undefined;
-  const [task = "", branch = "", head_sha = "", verdict = "", conclusion = "", by = "", evidence = ""] = line.split("\t");
-  return { task, branch, head_sha, verdict, conclusion, by, evidence };
+export const lastVerdict = (ledger: string, id: string): LedgerRow | undefined => rowsOf(ledger, id).at(-1);
+
+/** 这个任务通过的那个提交，和评它的结果文件。协调者确认的，往前找评这个提交的那一份，并带上他的理由：两边不一致时以他的为准。 */
+export function lastReview(ledger: string, id: string): { readonly sha: string; readonly file?: string; readonly accepted?: string } | undefined {
+  const last = lastVerdict(ledger, id);
+  if (!last?.head_sha) return undefined;
+  const sha = last.head_sha;
+  const file = rowsOf(ledger, id).findLast((r) => r.head_sha === sha && r.evidence.startsWith("results/"))?.evidence;
+  return { sha, ...(file ? { file } : {}), ...(last.conclusion === "accepted" ? { accepted: last.evidence } : {}) };
 }
 
 const COLUMNS = UNITS_HEADER.split("\t");

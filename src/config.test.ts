@@ -59,6 +59,12 @@ skills = ["code-review"]
     expect(() => parseConfig(GLOBAL, '[defaults]\nmodle = "sonnet"')).toThrow("defaults.modle");
   });
 
+  test("the merge message has a default, and a wrong placeholder in it is found right away", () => {
+    expect(parseConfig(GLOBAL, null).defaults.merge_message).toBe("接上 {task}");
+    expect(parseConfig(GLOBAL, '[defaults]\nmerge_message = "chore: merge {task}"').defaults.merge_message).toBe("chore: merge {task}");
+    expect(() => parseConfig(GLOBAL, '[defaults]\nmerge_message = "merge {tsk}"')).toThrow("defaults.merge_message");
+  });
+
   test("a bad landing value is an error", () => {
     expect(() => parseConfig(GLOBAL, '[defaults]\nlanding = "yolo"')).toThrow("landing");
   });

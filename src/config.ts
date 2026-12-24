@@ -27,6 +27,8 @@ export interface Defaults extends Dials {
   /** 整体验证里一条命令最多跑几分钟，到点停掉 */
   readonly verify_minutes: number;
   readonly landing: Landing;
+  /** 自动合并前面任务的代码时用的提交说明。仓库的提交钩子有格式要求的，改它 */
+  readonly merge_message: string;
   readonly worktree_dir: string;
   readonly branch: string;
   readonly command: string;
@@ -65,7 +67,8 @@ export interface Config {
 type Table = Record<string, unknown>;
 
 const DEFAULT_VERIFY_MINUTES = 30;
-const DEFAULT_KEYS = ["max_parallel", "max_attempts", "max_review_rounds", "verify_minutes", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
+const DEFAULT_MERGE_MESSAGE = "接上 {task}";
+const DEFAULT_KEYS = ["max_parallel", "max_attempts", "max_review_rounds", "verify_minutes", "merge_message", "landing", "worktree_dir", "branch", "command", "model", "effort", "mode"];
 const ROLE_KEYS = ["rules", "skills", "optional_skills", "command", "worktree", "model", "effort", "read_only", "result"];
 const COORDINATOR_KEYS = ["skills", "optional_skills"];
 const MACHINE_KEYS = ["repo", "space", "coordinator", "max_parallel", "shell"];
@@ -132,6 +135,17 @@ function parseDials(t: Table, where: string): Dials {
   };
 }
 
+/** 占位符写错了在这里就报：留到合并时才发现，任务已经做了一半。 */
+function mergeMessage(t: Table): string {
+  const v = str(t, "merge_message", "defaults");
+  try {
+    fill(v, { task: "", run: "" });
+  } catch (e) {
+    throw new Error(`配置错误：defaults.merge_message：${e instanceof Error ? e.message : String(e)}（只能用 {task} {run}）`);
+  }
+  return v;
+}
+
 function parseDefaults(t: Table): Defaults {
   checkKeys(t, DEFAULT_KEYS, "defaults");
   return {
@@ -139,6 +153,7 @@ function parseDefaults(t: Table): Defaults {
     max_attempts: int(t, "max_attempts", "defaults"),
     max_review_rounds: int(t, "max_review_rounds", "defaults"),
     verify_minutes: t.verify_minutes === undefined ? DEFAULT_VERIFY_MINUTES : int(t, "verify_minutes", "defaults"),
+    merge_message: t.merge_message === undefined ? DEFAULT_MERGE_MESSAGE : mergeMessage(t),
     landing: oneOf(t, "landing", "defaults", ["stack", "full"] as const),
     worktree_dir: str(t, "worktree_dir", "defaults"),
     branch: str(t, "branch", "defaults"),

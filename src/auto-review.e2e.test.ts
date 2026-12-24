@@ -47,7 +47,7 @@ test("finished work goes to review without the coordinator", () => {
   expect(reviewers()).toBe(1);
   expect(rig.unit("A")?.state).toBe("review");
   // 评审者拿到：评哪个提交、验收点、验证命令、实现者的自述在哪
-  for (const part of [sha, "1. 按钮变灰", "bun test src/login", "results/A-implementer-1.json"]) expect(rig.hcCalls()).toContain(part);
+  for (const part of [sha, "1. 按钮变灰", "bun test src/login", "results/A-implementer-1.json", "/.orch/r/briefs/A-1.md。它的 VERIFY 栏"]) expect(rig.hcCalls()).toContain(part);
   // 实现者的结果算读过了，评审也不会再起一个
   expect(wait().out).not.toContain("orch result r A implementer");
   expect(reviewers()).toBe(1);

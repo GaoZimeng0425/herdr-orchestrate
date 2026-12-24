@@ -100,3 +100,21 @@ test("the whole is reviewed where it was put together, and cleaning up removes e
   expect((JSON.parse(r.out) as { removed: string[] }).removed.toSorted()).toEqual([dir(), whole].toSorted());
   expect(existsSync(rig.repo)).toBe(true);
 });
+
+test("no review starts on a directory somebody is still working in", () => {
+  const sha = commit();
+  const working = (address: string) => rig.stub("hc", `[ "$1 $3" = "get ${address}" ] && { echo '{"state":"live","status":{"state":"working"}}'; exit 0; }\n${rig.liveHc()}`);
+  working("t91");
+  expect(review(sha).err).toContain("还在里面干活");
+  expect(workers()).toHaveLength(1);
+  // 交了结果、还在发最后那条消息的，不用等它停下来
+  rig.put(".orch/r/results/A-fixer-1.json", JSON.stringify({ task: "A", role: "fixer", outcome: "succeeded", head_sha: sha }));
+  expect(review(sha).err).toBe("");
+});
+
+test("two reviewers are not put in one directory", () => {
+  const sha = commit();
+  expect(review(sha).err).toBe("");
+  expect(review(sha).err).toContain("里评审");
+  expect(workers()).toHaveLength(2);
+});

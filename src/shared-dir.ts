@@ -1,9 +1,11 @@
+import { existsSync } from "node:fs";
 import { Exit, fullShaAt } from "./context";
-import { hasExited } from "./gone";
+import { hasExited, isWorking } from "./gone";
 import { unitRow } from "./ledger";
 import { FINAL } from "./plan";
 import { runAt, type Place } from "./remote";
-import type { RunState, Worker } from "./state";
+import { resultName, writtenSince } from "./results";
+import { storeDir, type RunState, type Worker } from "./state";
 
 // 评审直接用实现者的目录：装好的依赖、.env、编译缓存都在，不用再装一遍。代价是同一时间只能有一个人在里面动手。
 
@@ -18,18 +20,28 @@ export function sharedDir(place: Place, s: RunState, units: string, task: string
   if (head !== sha) throw new Exit(1, `评审用的是实现者的目录 ${dir}，它现在在 ${head?.slice(0, 12) ?? "读不出来的提交"}，不是要评的 ${sha.slice(0, 12)}。要评的应该是它最新的提交：--sha 写错了就改，目录被人切走了就先切回来`);
   // 整体验证的目录里，验证命令会留下东西，cmd-verify.ts 已经核对过
   if (whole) return dir;
+  // 刚提交过、还在接着改的，这一刻看着是干净的，评到一半代码就变了
+  if (owner && !handedIn(s, task, owner) && isWorking(owner.address)) throw new Exit(1, `评审用的是实现者的目录 ${dir}，${owner.address}（${owner.role}）还在里面干活，没交结果。等 orch wait ${s.run} 说它交了再起；不等它了，先 hc kill ${owner.address}`);
   const dirty = runAt(place, ["git", "-C", dir, "status", "--porcelain"]).out;
   if (dirty) throw new Exit(1, `评审用的是实现者的目录 ${dir}，里面有没提交的改动，评的就不是 ${sha.slice(0, 12)} 了。先让它提交或清掉：\n${dirty}`);
   return dir;
 }
 
-/** 正在这个目录里评审的人。已经退出的不算；查不到状态的算，它可能还活着。 */
-export function reviewingIn(s: RunState, task: string, dir: string, machine: string | undefined): Worker | undefined {
-  return s.tasks[task]?.workers.find((w) => w.mode === "task" && w.worktree === dir && w.machine === machine && !w.closed && w.owes !== undefined && !hasExited(w.address));
+/** 欠的结果交了没有。交了、还没用 orch result 读过的也算。 */
+function handedIn(s: RunState, task: string, w: Worker): boolean {
+  const path = `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`;
+  return w.owes === undefined || (existsSync(path) && writtenSince(path, w.owes));
 }
 
-/** 有人在里面评审时，改代码的不能进去：评审看到的代码会变，结论也会作废。 */
+/** 正在这个目录里评审的人。已经退出的不算；查不到状态的算，它可能还活着。 */
+export function reviewingIn(s: RunState, task: string, dir: string, machine: string | undefined): Worker | undefined {
+  // 整体验证的评审者，不管角色的 worktree 配成什么，brief 里给的都是合好的那个目录
+  const uses = (w: Worker) => (w.mode === "task" && w.worktree === dir) || (task === FINAL && s.final !== undefined);
+  return s.tasks[task]?.workers.find((w) => uses(w) && w.machine === machine && !w.closed && w.owes !== undefined && !hasExited(w.address));
+}
+
+/** 有人在里面评审时，别人不能进去：改代码、换掉目录，评审看到的就变了；再进去一个评审者，两边跑的命令会互相干扰。 */
 export function mustNotDisturb(s: RunState, task: string, dir: string, machine: string | undefined): void {
   const w = reviewingIn(s, task, dir, machine);
-  if (w) throw new Exit(1, `${w.address}（${w.role}）正在 ${dir} 里评审，现在让人改代码，评审就作废了。等 orch wait ${s.run} 说它交了、用 orch result 读过再来；不等它了，先 hc kill ${w.address}`);
+  if (w) throw new Exit(1, `${w.address}（${w.role}）正在 ${dir} 里评审，现在动这个目录，它的结论就作废了。等 orch wait ${s.run} 说它交了、用 orch result 读过再来；不等它了，先 hc kill ${w.address}`);
 }

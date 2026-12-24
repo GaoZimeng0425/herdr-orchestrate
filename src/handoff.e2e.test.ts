@@ -139,6 +139,10 @@ test("a review of another commit still has to be done again", () => {
   const r = read("reviewer");
   expect(r.err).toContain("打回重评");
   expect(r.err).not.toContain("orch tell");
+  // 照它说的做，新的评审起得来
+  expect(r.err).toMatch(/hc kill t92\n\s+orch spawn r A reviewer/);
+  rig.stub("hc", `[ "$1 $3" = "get t92" ] && exit 3\n${rig.liveHc()}`);
+  expect(review(sha).err).toBe("");
 });
 
 test("the list for whoever takes over does not send them to the old result file", () => {
@@ -159,4 +163,14 @@ test("a helper's research is not a reason to accept the task; the task's own res
   handIn("explorer", 1, {});
   expect(read("explorer").out).toContain("运行 orch accept r A");
   expect(ready()).toContain("调研交了");
+});
+
+test("the command to go on with points at the brief that was used, wherever it is", () => {
+  setup();
+  rig.put("elsewhere/b.md", "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
+  expect(rig.orch("spawn", "r", "A", "implementer", "--brief", "elsewhere/b.md").err).toBe("");
+  const sha = commit();
+  handIn("implementer", 2, { head_sha: sha });
+  read("implementer");
+  expect(ready()).toContain(`--task-brief ${rig.repo}/elsewhere/b.md `);
 });

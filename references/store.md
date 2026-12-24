@@ -24,6 +24,8 @@
 
 ```toml
 goal = "2 个任务全部 verified，按 stack 交付"
+setup = "bun install"
+verify = "bun run typecheck && bun test"
 
 [[acceptance]]
 id = "A1"
@@ -49,6 +51,8 @@ verify = "bun test src/profile"
 
 - `goal`：一句话的完成条件，和定框时讲给用户的一致。
 - `setup`：可以不写。整体验证时在新合出来的目录里先跑的命令，比如 `setup = "bun install"`。新目录里没有被忽略的文件，要用 `.env` 之类的也在这里拷过去。
+- `verify`（最上面这个，不是任务里的）：可以不写。整体验证时只跑这一条，代替逐个重跑每个任务的 `verify`。几个任务的命令互相包含、或者跑一次要很久时写它，不然同一批测试会跑好几遍。它要盖住每个任务的 `verify` 查的东西，盖不住的用 `&&` 接在后面；`orch` 看不出盖没盖住，会把没单独重跑的列给你和最后的评审者。不写就逐个跑，一样的只跑一次。
+- 不要加「合到一起」「整体回归」这类任务：`orch verify` 就是做这个的，加了等于把同样的合并、测试、评审多做一遍。
 - `[[acceptance]]`：整体验收标准，写用户能看到的结果，收尾时 `orch verify` 在合好的代码上逐条核对（见 landing.md「整体验证」）；`tasks` 写这条标准落在哪个任务上。没有任务认领的一条没有人会查，`orch plan` 会拒绝。没有可以不写。
 - `[[tasks]]`：
   - `id`：字母、数字、`. _ -`，不超过 48 个字符。它会进分支名、worktree 目录名、结果文件名。`final` 留给整体验证用。
@@ -79,7 +83,7 @@ verify = "bun test src/profile"
 
 加这项之前建的账本（`run.json` 里没有 `tracked`）`orch` 不记，照旧手工改 `units.tsv` 和 `ledger.tsv`。
 
-`deps` 多个用逗号分开。`attempts` 只记失败后的重新派发，起的时候带 `--retry`、或者上一个同角色的 worker 自己报了失败，才加一：同一任务换角色（实现→评审）、换阶段（提案→实现）、修复轮都不带。
+`deps` 多个用逗号分开。`attempts` 只记失败后的重新派发，起的时候带 `--retry`、或者上一个同角色的 worker 自己报了失败、没交结果就退出了（评审者退出不算），才加一：同一任务换角色（实现→评审）、换阶段（提案→实现）、修复轮都不带。
 
 state 取值：`pending`（依赖未满足）→ `ready` → `running` → `review` → `fixing` → `verified` → `landed`；终态另有 `failed`、`abandoned`。`verified`、`landed` 算依赖已满足；`running`、`review`、`fixing` 算还占着文件。
 
