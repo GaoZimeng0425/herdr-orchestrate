@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { Args } from "./args";
 import { onlyReviewer, orchChild } from "./auto-review";
 import { branchFrom, dropBranch, isAncestor, type Advice, type Part } from "./base";
@@ -6,7 +6,7 @@ import type { Config } from "./config";
 import { Exit, HOME, fullShaAt, loadConfig, loadPlan, loadUnits, need, repoRoot, unitsText } from "./context";
 import { hasExited } from "./gone";
 import { lastReview, lastVerdict } from "./ledger";
-import { TIMED_OUT } from "./limited";
+import { runLogged, tailOf } from "./limited";
 import { acceptanceItems } from "./brief";
 import { fill } from "./naming";
 import { DONE_STATES, FINAL, parseUnits, type Plan, type PlanTask, type Unit } from "./plan";
@@ -14,11 +14,10 @@ import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { mustNotDisturb } from "./shared-dir";
 import { contentAt, snapshotAt } from "./snapshot";
 import { loadState, storeDir, updateState, type FinalState, type RunState, type Worker } from "./state";
-import { BUN } from "./sys";
 import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, landedWhole, mainApart, notRerun, reviewOf, same, startOf, strayTasks, verifyingIn, wholeOf } from "./whole";
 
 // 整体验证：每个任务是在自己的分支上单独验过的，合在一起能不能用，要合起来再验一次。
-// 分两步：合好以后跑每个任务的 verify；都过了，起一个评审者逐条核对计划里的整体验收标准。
+// 分两步：合好以后跑计划里总的 verify（没写就跑每个任务的）；都过了，起一个评审者逐条核对计划里的整体验收标准。
 
 const GAVE_UP = ["failed", "abandoned"];
 const short = (sha: string): string => sha.slice(0, 12);
@@ -126,23 +125,16 @@ function assemble(j: Job, parts: readonly Part[], notes: readonly string[]): Fin
   return final;
 }
 
-const LIMITED = `${import.meta.dir}/limited.ts`;
 /** 一条命令的输出存在哪。名字跟着命令走，不跟着序号：计划改了，序号会错开。 */
 const logOf = (j: Job, cmd: string): string => `${j.dir}/results/${FINAL}-check-${Bun.hash(cmd).toString(36).slice(-6)}.log`;
-const tail = (log: string): readonly string[] => readFileSync(log, "utf8").trimEnd().split("\n").slice(-20).map((l) => `  ${l}`);
 
 /** 在合好的目录里跑一条命令，输出全写进日志。跑完马上记，中途被打断的下次接着跑。 */
 function check(j: Job, final: FinalState, cmd: string, log: string): "passed" | "failed" | "late" {
-  const fd = openSync(log, "w");
-  const seconds = j.cfg.defaults.verify_minutes * 60;
-  const began = Date.now();
-  const p = Bun.spawnSync([...BUN, LIMITED, String(seconds), cmd], { cwd: final.worktree, stdout: fd, stderr: fd, stdin: "ignore" });
-  closeSync(fd);
-  const late = p.exitCode === TIMED_OUT && Date.now() - began >= seconds * 1000;
+  const end = runLogged(cmd, final.worktree, j.cfg.defaults.verify_minutes, log);
   const left = { ...snapshotAt(j.place, final.worktree), content: contentAt(final.worktree) };
   if (left.head !== final.sha) throw new Exit(1, `${cmd} 在 ${final.worktree} 里提交了东西，验的就不是合好的代码了。改掉这条命令再来`);
-  updateState(j.repo, j.run, (now) => (now.final ? { ...now, final: { ...now.final, left, passed: p.exitCode === 0 ? [...now.final.passed, cmd] : now.final.passed } } : now));
-  return late ? "late" : p.exitCode === 0 ? "passed" : "failed";
+  updateState(j.repo, j.run, (now) => (now.final ? { ...now, final: { ...now.final, left, passed: end === "passed" ? [...now.final.passed, cmd] : now.final.passed } } : now));
+  return end;
 }
 
 function runChecks(j: Job, final: FinalState): readonly string[] {
@@ -158,7 +150,7 @@ function runChecks(j: Job, final: FinalState): readonly string[] {
     if (end === "passed") return;
     if (end === "late") throw new Exit(1, [
       `跑了 ${j.cfg.defaults.verify_minutes} 分钟还没完，已经停掉：${cmd}。前面过了的不会重跑`,
-      `完整输出 ${log}，最后几行：`, ...tail(log),
+      `完整输出 ${log}，最后几行：`, ...tailOf(log),
       "先看是卡住了还是本来就这么久：卡住了的查原因；本来就久的，在项目 .orch.toml 的 [defaults] 里把 verify_minutes 调大，再运行一次",
     ].join("\n"));
     const from = tasks.filter((t) => t.verify === cmd).map((t) => t.id);
@@ -170,7 +162,7 @@ function runChecks(j: Job, final: FinalState): readonly string[] {
     throw new Exit(1, [
       `合在一起以后没过：${cmd}（${what}）`,
       `目录 ${final.worktree}，完整输出 ${log}，最后几行：`,
-      ...tail(log),
+      ...tailOf(log),
       next,
     ].join("\n"));
   });
@@ -178,6 +170,7 @@ function runChecks(j: Job, final: FinalState): readonly string[] {
 }
 
 const flat = (cmd: string): string => cmd.replace(/\s+/g, " ");
+const ranLine = (j: Job, cmd: string): string => `orch 已经在这个提交上跑过、通过了，不用重跑，输出在 ${logOf(j, cmd)}：${flat(cmd)}`;
 
 /** 没做成的，和它的代码在不在里面：后面的任务可能已经接在它上面了。 */
 function lostLines(j: Job, lost: readonly Unit[], sha: string): readonly string[] {
@@ -209,8 +202,8 @@ function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: re
     "ACCEPTANCE",
     ...goalLines(j.plan),
     "VERIFY      重点是合在一起才会出的问题：要几个任务的代码接起来才成立的标准，真的走一遍用户会走的路径，不只看各任务的测试",
-    `            单个任务的评审已经走过的标准，先看合起来以后有没有别的改动碰过那块代码：git diff <评审过的提交> ${final.sha} -- <那些文件>。没碰过就引用那份评审结果，evidence 写它的路径和这条命令的输出，不用重走`,
-    ...cmds.map((c) => `            orch 已经在这个提交上跑过、通过了，不用重跑，输出在 ${logOf(j, c)}：${flat(c)}`),
+    `            单个任务的评审已经走过的标准，先看合起来以后有没有别的改动碰过那块代码、或者它调用的代码：git diff <评审过的提交> ${final.sha} -- <那些文件>。都没碰过就引用那份评审结果，evidence 写它的路径和这条命令的输出，不用重走`,
+    ...cmds.map((c) => `            ${ranLine(j, c)}`),
     ...notRerun(j.plan, j.units).map((t) => `            计划里写了总的 verify，${t.id} 自己的这条没有单独重跑，总的没盖住才补跑：${flat(t.verify)}`),
   ].join("\n") + "\n";
 }
@@ -285,9 +278,11 @@ function verify(read: () => Job): void {
   const sofar = reviewSoFar(j, s, final.sha);
   if (sofar) return say(`${sofar}${reminder(notes)}`);
   const brief = `${j.dir}/briefs/${FINAL}-${(s.tasks[FINAL]?.workers.length ?? 0) + 1}.md`;
-  // plan 级别用户可能改过 brief：说的还是这个提交、这些标准，就用改过的
+  // plan 级别用户可能改过 brief：说的还是这个提交、这些标准、跑过的这些命令，就用改过的
   const written = existsSync(brief) ? readFileSync(brief, "utf8") : "";
-  if (!written.includes(final.sha) || !same(acceptanceItems(written), acceptanceItems(finalBrief(j, final, cmds, lost, notes, s.start)))) writeFileSync(brief, finalBrief(j, final, cmds, lost, notes, s.start));
+  const fresh = finalBrief(j, final, cmds, lost, notes, s.start);
+  const stands = written.includes(final.sha) && same(acceptanceItems(written), acceptanceItems(fresh)) && cmds.every((c) => written.includes(ranLine(j, c)));
+  if (!stands) writeFileSync(brief, fresh);
   const role = onlyReviewer(j.cfg);
   const spawn = ["spawn", j.run, FINAL, typeof role === "string" ? role : "<评审角色>", "--sha", final.sha, "--task-brief", brief, "--brief", brief, "--title", "整体验证"];
   // 在别的终端里跑的（命令太久，放到了 hc 后台），评审者会跟着那个终端一起结束，不在那里起

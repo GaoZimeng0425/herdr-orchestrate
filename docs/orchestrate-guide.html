@@ -163,7 +163,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <tr><th>角色</th><th>做什么</th><th>在哪干活</th><th>默认模型</th></tr>
     <tr><td>实现者 implementer</td><td>写功能</td><td>独立的 worktree 和分支</td><td>opus，xhigh</td></tr>
     <tr><td>修 bug 者 fixer</td><td>先复现（能写测试就写一条会失败的），再修</td><td>同上</td><td>opus，xhigh</td></tr>
-    <tr><td>评审者 reviewer</td><td>自己重跑验证，逐条核对验收点</td><td>实现者的目录，只看只跑、不许改</td><td>opus，high</td></tr>
+    <tr><td>评审者 reviewer</td><td>核对验证的记录（没有就自己跑），逐条核对验收点</td><td>实现者的目录，只看只跑、不许改</td><td>opus，high</td></tr>
     <tr><td>调研者 explorer</td><td>查资料，每条结论带出处</td><td>仓库根目录，只读</td><td>sonnet，medium</td></tr>
   </table></div>
 </section>
@@ -208,10 +208,11 @@ button{font:inherit;color:inherit;cursor:pointer}
   <p>agent 会忘步骤、数错条数、觉得「差不多了」。所以能写成规则的都放进 <code>orch</code>：任务能不能起、评审算不算通过、状态怎么变。协调者只做规则定不了的事，比如怎么拆任务、某条意见是不是标重了。</p>
 
   <h3>干活的人不给自己打分</h3>
-  <p>实现者说「测试都过了」只算自述。评审者是另一个全新的会话，在实现者的目录里重跑验证（依赖都在，不用重装；改了东西结论就作废），对任务说明里的验收点一条条交代。漏一条，<code>orch</code> 就不认这份评审，让原来的评审者补全：</p>
+  <p>实现者说「测试都过了」只算自述。评审者是另一个全新的会话，在实现者的目录里评（依赖都在，不用重装；改了东西结论就作废），对任务说明里的验收点一条条交代。漏一条，<code>orch</code> 就不认这份评审，让原来的评审者补全：</p>
 <pre>orch result: 评审结果不合格，不能拿它裁定（login-reviewer-1.json）：
 - coverage 缺第 1 条（任务 brief 共 2 条验收点，一条不能漏）
 让它补全，不用重评：orch tell fav login reviewer --note …/login-reviewer-1-problems.md</pre>
+  <p>验证命令不用跑两遍：实现者最后那遍交给 <code>orch check</code> 跑，程序记下是哪个提交、过没过、输出在哪，评审者看这份记录。先红后绿的，红的那几次也记着，盖不住。没有记录的，评审者自己跑。</p>
   <p>协调者定过的事也会交给后来的评审者。你说过「这条不用修」，下一轮就不会再报一遍。</p>
   <p>早期有一轮编排的数据：22 次评审里，12 次查出了会出错的问题。所以评审这一步不省。</p>
 
@@ -235,7 +236,16 @@ button{font:inherit;color:inherit;cursor:pointer}
     <li>只有 minor（命名、注释这类）不返工，攒到最后一次修。</li>
     <li>同一个实现者最多修 2 轮，再要修就换人。</li>
     <li>代码改回了以前的样子，或者连续两轮要修的条目一模一样，算「打转」，立刻停下换人。</li>
-    <li>一个任务最多评 5 轮，累计失败 3 次就放弃重派，告诉你。实现者没交结果就退出的，重派时也算一次；评审者退出的不算，重起一个就行。</li>
+    <li>一个任务最多评 5 轮，累计失败 3 次就放弃重派，告诉你。实现者没交结果就退出的，重派时也算一次；评审者退出的不算，重起一个就行（整体验证的评审者也算，免得一直重起）。</li>
+  </ul>
+
+  <h3>同一批测试不反复跑</h3>
+  <p>有一轮 9 个任务的编排，整体验证一共执行了 2507 条测试，去掉重复的只有 783 条，平均每条跑了 3 遍多。所以定了这几条：</p>
+  <ul>
+    <li>一个提交上，验证命令过一次就够，谁都不用再跑。代码变了才重新跑。</li>
+    <li>每个任务只圈自己的测试；全库扫描、整套测试写成总的 <code>verify</code>，合好以后跑一次。</li>
+    <li>测试红了，只单独重跑红的那几条，每条最多 3 次就下结论，不拿整套反复试。</li>
+    <li>时红时绿的测试，第一个碰到的人报上来，协调者马上登记、派人修，后面的人不用各查一遍。</li>
   </ul>
 
   <h3>先合起来验一次，再进主线</h3>
@@ -329,7 +339,7 @@ orch config         # 在你的项目根目录运行，退出码 0 才算配好<
     <tr><td>2</td><td>worker 停在对话框上，任务还没发出去</td><td>多半是「信任此目录」。确认后用 <code>orch deliver</code> 补发，不要再 spawn</td></tr>
     <tr><td>3</td><td>90 秒没就绪，或不确定消息送没送到</td><td>先看屏幕，不要盲目重发</td></tr>
     <tr><td>4</td><td>只读的角色改了目录</td><td>是它改的，先撤掉再重评；是别人改的，结论照用</td></tr>
-    <tr><td>5</td><td>在 worker 里运行了 orch</td><td>worker 不能再往下派活，这是故意拦的</td></tr>
+    <tr><td>5</td><td>在 worker 里运行了 orch</td><td>worker 不能再往下派活，这是故意拦的；它只能用 <code>orch check</code> 跑自己的验证</td></tr>
     <tr><td>6</td><td>修复在打转，或评审到了上限</td><td>换人、升一档模型，或逐条决定剩下的修不修</td></tr>
     <tr><td>64</td><td>参数写错了</td><td>命令什么也没做，改了再跑</td></tr>
   </table></div>
@@ -425,7 +435,7 @@ const STEPS = [
     out: '{"store":"~/repo/.orch/fav","space":"sp1","coordinator":"t1",\n "mode":"auto","modeSource":"flag","planned":false,\n "landing":"stack","tabRenamed":true}', s: [null, null], tabs: [COORD] },
   { who: "协调者写，orch 校验", title: "写计划", cmd: "orch plan fav", kind: REAL,
     text: "<p>协调者把任务写进 <code>plan.toml</code>。依赖成环、漏写路径、验收标准没人认领，都会在这里一次报全。</p><p>没有依赖的任务是 <code>ready</code>，有依赖的是 <code>pending</code>。</p>",
-    out: "计划通过：2 个任务，1 条整体验收标准都有任务认领。往 units.tsv 追加了 login、profile。\n下一步：补全 standing.md，然后 orch ready 看现在能起哪些。\n\n$ orch ready fav\n共 2 个任务：ready 1、pending 1。\n在跑 0 个，上限 4。\n现在可以起：\n  login\n等着：\n  profile  等 login（现在 ready）到 verified", s: ["ready", "pending"], tabs: [COORD] },
+    out: "计划通过：2 个任务，1 条整体验收标准都有任务认领。往 units.tsv 追加了 login、profile。\n没写总的 verify：整体验证会把 2 条任务的 verify 逐个跑，它们都盖到的测试就跑 2 遍。有重叠的，在计划最上面写一条总的 verify（见 store.md）。\n下一步：补全 standing.md，然后 orch ready 看现在能起哪些。\n\n$ orch ready fav\n共 2 个任务：ready 1、pending 1。\n在跑 0 个，上限 4。\n现在可以起：\n  login\n等着：\n  profile  等 login（现在 ready）到 verified", s: ["ready", "pending"], tabs: [COORD] },
   { who: "协调者运行 orch", title: "派出第一个实现者", cmd: "orch spawn fav login implementer --brief … --title 登录接口", kind: REAL,
     text: "<p>一条命令做完：建 worktree 和分支、起终端、等它就绪、把守则和任务说明发过去。</p><p>任务说明（brief）是 worker 唯一知道的东西，它看不到你们的对话。</p><p>这时硬要起 profile 会被拦下，见右边。</p>",
     out: '{"address":"t91","name":"orch-fav-login-implementer-hm4p",\n "worktree":"~/repo-login","delivered":true}\n\n$ orch spawn fav profile implementer …\norch spawn: 任务 profile 现在不能起，等 login（现在 ready）到 verified。', s: ["running", "pending"], tabs: [COORD, ["login 登录接口 · 实现", "实现 t91"]] },
@@ -492,7 +502,7 @@ $("dots").onclick = (e) => { const b = e.target.closest("button"); if (b) show(N
 show(0);
 
 const QS = [
-  ["实现者交了结果，写着「测试全部通过」。任务算完成了吗？", ["算，有测试为证", "不算，要等评审"], 1, "这是自述。评审者会自己重跑一遍，并逐条核对验收点，通过后才是 verified。"],
+  ["实现者交了结果，写着「测试全部通过」。任务算完成了吗？", ["算，有测试为证", "不算，要等评审"], 1, "这是自述。评审者会看程序记录的验证结果（没有就自己跑），并逐条核对验收点，通过后才是 verified。"],
   ["评审报了 3 个 minor，没有别的问题。接下来？", ["算通过，minor 记下来最后修", "发回去修完再评"], 0, "minor 不影响行为，为它再跑一轮修复和评审不划算。它们进 followups.md，收尾时一次处理。"],
   ["评审通过后，分支上又多了一个改注释的提交。可以合并吗？", ["可以，只是注释", "不可以，要重新评审"], 1, "结论绑定提交号，有新提交就作废。程序分不清改的是不是「只是注释」，所以一律重评。"],
   ["两个任务没有依赖关系，但都要改 src/auth/。会怎样？", ["一前一后跑，后面的接着前面的代码", "同时跑，最后解决冲突"], 0, "orch 按计划里的 files 判断重叠，后起的分支从先做完的那个提交开始。确认不冲突时可以带 --allow-overlap 让它们同时跑。"],

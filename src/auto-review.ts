@@ -138,6 +138,6 @@ export function startReview(s: RunState, job: ReviewJob): { readonly started: bo
     ...(read.code !== 0 ? [`但实现者的结果没记上账：${read.err}`] : []),
   ].join("；") + [
     ...job.skipped.map((x) => `\n    跳过了：${x}`),
-    ...job.followups.map((x) => `\n    后续建议（范围外，抄进 followups.md）：${x}`),
+    ...job.followups.map((x) => (x.startsWith("偶发") ? `\n    时红时绿的测试（现在就办，见 failure.md「测试时红时绿」）：${x}` : `\n    后续建议（范围外，抄进 followups.md）：${x}`)),
   ].join("") };
 }

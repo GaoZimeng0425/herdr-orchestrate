@@ -4,13 +4,14 @@ import type { Args } from "./args";
 import { autoReviewed } from "./auto-review";
 import { branchFrom, dropBranch, missingFrom, partsFor, reviewBase, type Part } from "./base";
 import { acceptanceItems } from "./brief";
+import { checkCommand, ranLines } from "./checks";
 import { parseEffort, resolveRole } from "./config";
 import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, loadPlan, loadUnits, need, repoRoot, skillsAt, stopLine, unitsText } from "./context";
 import { admit } from "./gate";
 import { hasExited } from "./gone";
 import { unitRow } from "./ledger";
 import { adoptIds, coordinatorAddress as replyAddress, splitId } from "./machine";
-import { buildMessage } from "./message";
+import { buildMessage, type MessageParts } from "./message";
 import { fill, paneTitle, tabTitle, terminalName } from "./naming";
 import { launchArgv, readiness, type TerminalInfo } from "./ready";
 import { recordSpawn } from "./record";
@@ -79,7 +80,14 @@ function waitReady(s: RunState, task: string, w: Worker, briefPath: string): voi
   }
 }
 
-function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, place: Place): void {
+/** 实现者最后那遍 verify 怎么跑；评审者、在别的机器上的没有。 */
+function lastCheck(s: RunState, task: string, w: Worker, minutes: number): MessageParts["check"] {
+  const verify = s.planned && !w.sha ? loadPlan(s.repo, s.run).tasks.find((t) => t.id === task)?.verify ?? "" : "";
+  const command = checkCommand(s, task, w, verify);
+  return command ? { command, verify, minutes } : undefined;
+}
+
+function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, place: Place, minutes: number): void {
   waitReady(s, task, w, briefPath);
   const via = place.via;
   // 另一台的仓库里可能还没有这个提交：给了也查不了，就不给
@@ -92,6 +100,9 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
     brief: readFileSync(briefPath, "utf8"),
     acceptance: w.acceptance,
     range: w.sha && w.base ? { base: w.base, sha: w.sha, apart: w.apart, start } : undefined,
+    check: lastCheck(s, task, w, minutes),
+    // 输出在协调者这台，别的机器上读不到：那边照旧自己跑
+    ran: w.sha && !w.machine ? ranLines(s, task, w.sha) : undefined,
     decisions: w.acceptance ? (s.tasks[task]?.decisions ?? []).map((d) => ("file" in d ? whereIs(d.file, via) : d.text)) : undefined,
     quiet: w.quiet,
     reportPath: `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`,
@@ -190,8 +201,8 @@ export function cmdSpawn(args: Args): void {
   // 放在建 worktree 之前：取不到就直接报错，不留下一个空 worktree
   const tree = p.review ? reviewedTree(place, p.review.sha) : undefined;
   const last = currentWorkers(prevTask).findLast((w) => w.role === p.roleName);
-  // 评审者没交结果就退出，是这次没评成，不是这个任务做失败了
-  const died = !isReview(p.role) && last !== undefined && last.owes !== undefined && !last.closed && !last.cut && hasExited(last.address);
+  // 评审者没交结果就退出，是这次没评成，不是这个任务做失败了，评审轮数会管住它。整体验证不数轮数，在这里数，不然会一直重起
+  const died = (!isReview(p.role) || whole) && last !== undefined && last.owes !== undefined && !last.closed && !last.cut && hasExited(last.address);
   const { retry, fresh } = admit(p.repo, p.runName, p.cfg, {
     task: p.task, role: p.roleName, machine: place.machine, review: isReview(p.role), readOnly: p.role.read_only,
     retry: p.bool.has("retry"), died, allowOverlap: p.bool.has("allow-overlap"), seen: sameRole,
@@ -259,7 +270,7 @@ function launch(p: ReturnType<typeof prepare>, l: Launch): void {
   }
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
   rename("pane", adopt.pane, paneTitle(p.roleName, attempt));
-  deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place);
+  deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place, p.cfg.defaults.verify_minutes);
   process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true, ...(made.missing ? { missingUpstream: made.missing.map((x) => x.name) } : {}) }) + "\n");
 }
 
@@ -270,6 +281,6 @@ export function cmdDeliver(args: Args): void {
   if (!w) throw new Exit(1, `任务 ${p.task} 没有 ${p.roleName} worker`);
   if (w.delivered) throw new Exit(1, `${w.address} 的任务已经送达过，不重发；要追加内容用 ${s.tracked ? "orch tell" : "hc send"}`);
   if (w.machine !== p.place.machine) throw new Exit(1, `${w.address} 在 ${w.machine ?? "本机"}，与 --on 不一致`);
-  deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place);
+  deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place, p.cfg.defaults.verify_minutes);
   process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");
 }

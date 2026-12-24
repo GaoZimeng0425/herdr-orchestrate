@@ -3,7 +3,7 @@ import { main } from "./cli";
 
 // [策略:补测] 这个文件是实现之后补的，不是先红后绿。
 
-test("inside a worker every orch command is refused before it does anything", () => {
+test("inside a worker orch refuses to hand out work before it does anything", () => {
   const err = spyOn(process.stderr, "write").mockImplementation(() => true);
   try {
     // spawn 缺参数本来会以 64 退出：拦在最前面，连参数都不解析

@@ -11,6 +11,7 @@
 | `units.tsv` | `orch` 命令 | 一个任务一行，原地更新；你只读 |
 | `briefs/` | 协调者 | `<task>-<attempt>.md` 起 worker 的 brief；`<task>-review-<n>.md` 评审 brief；`<task>-fix<n>.md`、`<task>-note<n>.md` 是发给在跑的 worker 的追加内容，由 `orch fix`、`orch tell` 写（见 protocol.md） |
 | `results/<task>-<role>-<n>.json`，及同目录的 `.md` | 该任务这个角色的 worker | 结果文件，n 是这个角色第几次起 worker，每轮评审各留一份；`orch result` 读最新一轮，每次读到新内容另存一份到 `results/history/<task>-<role>-<n>.<k>.json`，修复覆盖了原文件也找得回上一版。brief 里可以引用已经有的结果文件，不要自己指定 worker 往哪写，`orch spawn` 会拒绝。调研报告、要长说明的问题另写 `.md`（`<task>-<role>-q<n>.md`） |
+| `results/<task>-check-<n>.log` | orch | 实现者每次运行 `orch check` 的完整输出；是哪个提交、过没过记在 `run.json` 里 |
 | `followups.md` | 协调者 | 评审裁定为 minor、留到收尾一次修的条目：任务、文件:行、一句话、来自哪份结果文件 |
 | `ledger.tsv` | `orch` 命令 | 评审结论和协调者的确认，只追加；你只读 |
 | `gates.md` | 协调者 | 等用户拍板的事项 |
@@ -51,7 +52,7 @@ verify = "bun test src/profile"
 
 - `goal`：一句话的完成条件，和定框时讲给用户的一致。
 - `setup`：可以不写。整体验证时在新合出来的目录里先跑的命令，比如 `setup = "bun install"`。新目录里没有被忽略的文件，要用 `.env` 之类的也在这里拷过去。
-- `verify`（最上面这个，不是任务里的）：可以不写。整体验证时只跑这一条，代替逐个重跑每个任务的 `verify`。几个任务的命令互相包含、或者跑一次要很久时写它，不然同一批测试会跑好几遍。它要盖住每个任务的 `verify` 查的东西，盖不住的用 `&&` 接在后面；`orch` 看不出盖没盖住，会把没单独重跑的列给你和最后的评审者。不写就逐个跑，一样的只跑一次。
+- `verify`（最上面这个，不是任务里的）：可以不写。整体验证时只跑这一条，代替逐个重跑每个任务的 `verify`。几个任务的命令互相包含、或者跑一次要很久时写它，不然同一批测试会跑好几遍。它要盖住每个任务的 `verify` 查的东西，盖不住的用 `&&` 接在后面；`orch` 看不出盖没盖住，会把没单独重跑的列给你和最后的评审者。不写就逐个跑，一样的只跑一次；几个任务的命令不一样又没写它，`orch plan` 会提醒。
 - 不要加「合到一起」「整体回归」这类任务：`orch verify` 就是做这个的，加了等于把同样的合并、测试、评审多做一遍。
 - `[[acceptance]]`：整体验收标准，写用户能看到的结果，收尾时 `orch verify` 在合好的代码上逐条核对（见 landing.md「整体验证」）；`tasks` 写这条标准落在哪个任务上。没有任务认领的一条没有人会查，`orch plan` 会拒绝。没有可以不写。
 - `[[tasks]]`：
@@ -59,7 +60,7 @@ verify = "bun test src/profile"
   - `role`：roles.toml 里的角色。
   - `deps`：必须先到 verified 的任务。不能依赖计划里没有的任务，不能成环。
   - `files`：能改的路径，相对仓库根；目录以 `/` 结尾，支持 `*` 和 `**`。带通配符的只算第一个通配符前面的目录，罩住下面的全部（`src/a*.ts` 和 `src/b*.ts` 算都改 `src/`）。
-  - `verify`：能证明这个任务成了的命令，在仓库根目录跑。整体验证时会在别的目录里再跑一遍，不要写死 worktree 的路径。
+  - `verify`：能证明这个任务成了的命令，在仓库根目录跑，只圈它自己的测试：每个要评审的提交都会完整跑一遍。跑完不能在目录里留下没提交、也没被忽略的文件，不然 `orch check` 不记。整体验证时会在别的目录里再跑一遍，不要写死 worktree 的路径。
   - 调研、评审这类只读角色（`read_only = true`）不改文件，`files`、`verify` 可以不写。
 
 每个任务的验收点不写在计划里，写在它的 brief 的 ACCEPTANCE 栏（见 brief.md）：起评审时 orch 从那里切出来，逐条核对。

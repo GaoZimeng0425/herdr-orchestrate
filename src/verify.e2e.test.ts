@@ -662,3 +662,45 @@ test("a commit hook that refuses the merge is not taken for a conflict, and the 
   expect(verify().err).toBe("");
   expect(rig.sh(["git", "log", "-1", "--format=%s", "orch/r/final"]).out).toBe("chore(r): merge B\n");
 });
+
+test("a last reviewer that keeps leaving without a verdict is not started forever", () => {
+  setup();
+  rig.put(".orch.toml", "[implementer]\nskills = []\n[reviewer]\nskills = []\n[explorer]\nskills = []\n[defaults]\nmax_attempts = 2\n");
+  plan(GOALS, task("A", "true"), task("B", "true"));
+  finish("A");
+  finish("B");
+  expect(verify().err).toBe("");
+  const leave = () => { rig.sh(["touch", `${rig.root}/gone`]); };
+  // 刚起来的要就绪才发得出任务：起的那一刻还在
+  rig.stub("hc", `case "$1" in run) rm -f '${rig.root}/gone';; get) [ -e '${rig.root}/gone' ] && { echo '{"state":"finished"}'; exit 0; };; esac\n${rig.liveHc()}`);
+  leave();
+  expect(verify().err).toBe("");
+  expect(reviewers()).toBe(2);
+  leave();
+  expect(verify().err).toContain("max_attempts");
+  expect(reviewers()).toBe(2);
+});
+
+test("the last reviewer's brief follows a changed total verify", () => {
+  setup("plan");
+  plan(GOALS, task("A", "echo 单独的甲"), task("B", "echo 单独的乙"));
+  finish("A");
+  finish("B");
+  expect(verify().err).toBe("");
+  expect(rig.store("briefs/final-1.md")).toContain("不用重跑，输出在");
+  plan('verify = "echo 总的"\n', GOALS, task("A", "echo 单独的甲"), task("B", "echo 单独的乙"));
+  expect(verify().err).toBe("");
+  const brief = rig.store("briefs/final-1.md");
+  expect(brief).toMatch(/不用重跑，输出在 \S+：echo 总的/);
+  expect(brief).toContain("A 自己的这条没有单独重跑");
+});
+
+test("a plan whose tasks each bring their own verify is told it could have a total one", () => {
+  setup();
+  rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A", "bun test a")}${task("B", "bun test a b")}`);
+  expect(rig.orch("plan", "r").out).toContain("总的 verify");
+  rig.put(".orch/r/plan.toml", `goal = "g"\nverify = "bun test"\n${task("A", "bun test a")}${task("B", "bun test a b")}`);
+  expect(rig.orch("plan", "r").out).not.toContain("总的 verify");
+  rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A", "bun test")}${task("B", "bun test")}`);
+  expect(rig.orch("plan", "r").out).not.toContain("总的 verify");
+});

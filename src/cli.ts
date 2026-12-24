@@ -1,4 +1,5 @@
 import { parseArgs, UsageError, type Args, type ArgSpec } from "./args";
+import { cmdCheck } from "./cmd-check";
 import { cmdFix, cmdTell } from "./cmd-fix";
 import { cmdAccept, cmdMark, cmdResult } from "./cmd-result";
 import { cmdClean, cmdConfig, cmdInit, cmdMode, cmdPlan, cmdReady, cmdStage } from "./cmd-run";
@@ -49,10 +50,12 @@ const USAGE = `orch：编排模式的固定步骤
                                                 其余的到任务 verified 或有了别的结局，或者已经换人接手；分支和 worktree 留着，屏幕还能 hc read）
   orch verify <run>                             整体验证：任务都有结局以后，把评审通过的和当前主线合到分支 final 上，跑每个任务的 verify（计划写了总的 verify 就只跑它）；
                                                 都过了再起评审，逐条核对计划里的整体验收标准。合不拢、没过的写明怎么办；再运行一次接着上次的做
+  orch check <run> <task> [--repo <仓库>]        实现者在最后的提交上跑计划里这个任务的 verify，由 orch 记下提交号、过没过和输出；
+                                                过了的同一个提交不再跑，评审者也看得到。唯一一条能在 worker 里运行的命令，起它时会把整条命令给它
   orch clean <run> [--dry-run]                  关掉剩下的 worker、删干净的 worktree
 
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
-        5 在 worker 里运行（worker 不向下派工）；6 修复在打转，或评审到了轮数上限；64 参数错误`;
+        5 在 worker 里运行（worker 不向下派工，只能用 orch check）；6 修复在打转，或评审到了轮数上限；64 参数错误`;
 
 const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly spec: ArgSpec }> = {
   config: { run: cmdConfig, spec: { pos: 0 } },
@@ -70,11 +73,15 @@ const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly sp
   accept: { run: cmdAccept, spec: { pos: 2, opts: ["reason"] } },
   mark: { run: cmdMark, spec: { pos: 3 } },
   verify: { run: cmdVerify, spec: { pos: 1 } },
+  check: { run: cmdCheck, spec: { pos: 2, opts: ["repo"] } },
   clean: { run: cmdClean, spec: { pos: 1, bools: ["dry-run"] } },
 };
 
+/** worker 能运行的：不派工，只跑它自己任务的 verify。 */
+const FOR_WORKERS = ["check"];
+
 export function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): number {
-  const refused = workerRefusal(env);
+  const refused = FOR_WORKERS.includes(argv[0] ?? "") ? undefined : workerRefusal(env);
   if (refused) {
     process.stderr.write(`orch: ${refused}\n`);
     return 5;

@@ -66,7 +66,7 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 
 `orch result` 还有退出码 **6**：评审的结论是要修，而且修复在打转，或者评审到了轮数上限（`max_review_rounds`，默认 5）。结果文件和结论段已经打出来了，报错里写了是哪一种、下一步怎么做，按 failure.md 的「修复循环」办。到上限后 `orch spawn ... reviewer` 会拒绝再起（退出码 1）。打转只认两种看得见的事实：这一轮的代码和之前某一轮完全一样，或者这一轮要修的条目和上一轮一模一样。加这项之前起的评审，账本里没记代码指纹，只比条目。
 
-worker 里运行任何 `orch` 命令都是退出码 **5**：worker 不向下派工，协调者自己的终端不受影响。
+worker 里运行 `orch` 命令都是退出码 **5**：worker 不向下派工，协调者自己的终端不受影响。唯一的例外是 `orch check`：实现者用它跑自己任务的 `verify`，由 orch 记账。
 
 ## 窗口命名
 

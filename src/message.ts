@@ -12,6 +12,10 @@ export interface MessageParts {
   readonly range?: { readonly base: string; readonly sha: string; /** 合进来的别的任务的代码 */ readonly apart?: readonly { readonly name: string; readonly sha: string }[]; /** 这轮编排开始时主线的提交；旧账本没有 */ readonly start?: string };
   /** 评审：协调者在这个任务上定过的事，文件（已经写明怎么读）或一行话 */
   readonly decisions?: readonly string[];
+  /** 实现者：最后那遍 verify 用哪条 orch 命令跑，最多跑几分钟。见 checks.ts */
+  readonly check?: { readonly command: string; readonly verify: string; readonly minutes: number };
+  /** 评审：orch 在被评的提交上跑过什么、过没过 */
+  readonly ran?: readonly string[];
   /** 成功了不用发消息，见 state.ts 的 Worker.quiet */
   readonly quiet?: boolean;
   /** worker 在另一台时，协调者机器在那台的 hc 名字；结果文件和追加文件都在协调者机器上。 */
@@ -47,6 +51,14 @@ const decisionsNote = (xs: readonly string[]): string => [
   ...xs.map((x) => `- ${x}`),
 ].join("\n");
 
+const checkNote = (c: NonNullable<MessageParts["check"]>): string => [
+  "## 最后验证",
+  `改动全部提交以后运行：\n${c.command}`,
+  `它在你的目录里跑 \`${c.verify}\`，记下提交号、过没过和输出；过了，评审者就不用在同一个提交上再跑一遍。最多跑 ${c.minutes} 分钟，运行它的工具时限给够，不够就放后台跑。`,
+].join("\n");
+
+const ranNote = (xs: readonly string[]): string => ["## 已经跑过的", "orch 在你要评的这个提交上跑的，是程序的记录，不是实现者的自述：", ...xs.map((x) => `- ${x}`)].join("\n");
+
 const QUIET_NOTE = "成功了不用发消息：提交好、写好结果文件就停下，orch 会看到并起评审。之后发给你的修复和指令也一样。失败、有问题要问的，照守则发那一行。";
 
 export function buildMessage(p: MessageParts): string {
@@ -58,8 +70,10 @@ export function buildMessage(p: MessageParts): string {
     ...(p.acceptance
       ? [`## ACCEPTANCE（任务 brief 的验收点，逐条交代，一条不能漏）\n${p.acceptance.map((a, i) => `${i + 1}. ${a}`).join("\n")}\n\n结果文件的 coverage 按上面的编号逐条对应（写法见守则）。orch result 读结果时会核对，缺一条、多一条，结果都读不出来。`]
       : []),
+    ...(p.ran?.length ? [ranNote(p.ran)] : []),
     ...(p.range ? [rangeNote(p.range)] : []),
     ...(p.decisions?.length ? [decisionsNote(p.decisions)] : []),
+    ...(p.check ? [checkNote(p.check)] : []),
     [`## REPORT\n任务 id：${p.task}（回报消息以它开头）\n结果文件：${p.reportPath}\n协调者地址：${p.coordinator}`, ...(p.quiet ? [QUIET_NOTE] : []), ...(p.reportVia ? [remoteNote(p.reportVia)] : [])].join("\n"),
     `## STANDING（常驻指令）\n${p.standing.trim()}`,
   ].join("\n\n");

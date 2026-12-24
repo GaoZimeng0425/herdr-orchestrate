@@ -48,7 +48,7 @@ effort = "high"
 
 [implementer]
 rules = "implementer"
-skills = ["ub-mode", "principle-prove-it-works", "principle-test-behavior-not-implementation"]   # 后两条：自述要有实跑证据，评审会复跑
+skills = ["ub-mode", "principle-prove-it-works", "principle-test-behavior-not-implementation"]   # 后两条：自述要有实跑证据，评审会核对
 optional_skills = ["architect", "typescript-best-practices"]
 worktree = "branch"
 model = "opus"                             # 没人盯着、只凭 brief 干活，模型不降

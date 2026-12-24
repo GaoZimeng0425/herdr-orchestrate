@@ -142,12 +142,14 @@ export function cmdPlan(args: Args): void {
   });
   updateState(repo, runName, (now) => ({ ...now, planned: true }));
   const overlaps = overlapsIn(plan);
+  const checks = new Set(plan.tasks.filter((t) => plan.writers.has(t.id)).map((t) => t.verify)).size;
   process.stdout.write([
     `计划通过：${plan.tasks.length} 个任务，${plan.acceptance.length} 条整体验收标准都有任务认领。${added.length > 0 ? `往 units.tsv 追加了 ${added.map((t) => t.id).join("、")}。` : "units.tsv 里都有了。"}`,
     ...(overlaps.length > 0 ? [
       "这些任务没有依赖关系、又改同一批文件，会一前一后跑，后起的接在先做完的代码上。orch ready 会排好，不用改计划；确认要让它们同时改，在后起的那个上带 --allow-overlap：",
       ...overlaps.map((o) => `  ${o.a} 和 ${o.b}：${o.paths.join("、")}`),
     ] : []),
+    ...(!plan.verify && checks > 1 ? [`没写总的 verify：整体验证会把 ${checks} 条任务的 verify 逐个跑，它们都盖到的测试就跑 ${checks} 遍。有重叠的，在计划最上面写一条总的 verify（见 store.md）。`] : []),
     "下一步：补全 standing.md，然后 orch ready 看现在能起哪些。",
   ].join("\n") + "\n");
 }

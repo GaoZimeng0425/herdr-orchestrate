@@ -30,7 +30,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 1. 在仓库根运行 `orch config`：合并全局 `<R>/roles.toml` 和项目 `.orch.toml`，校验，解析每个角色的 skill 路径。**非零退出就停下，把报错告诉用户**，不绕过。
 2. `orch init <run> --mode <级别>`：建账本 `.orch/<run>/`，定位你所在的空间，记下级别，把你的 tab 改名为 `编排 · <run> · <级别>`。用户中途换级别时运行 `orch mode <run> <级别>`。
-3. 写 `.orch/<run>/plan.toml`（格式见 `<R>/references/store.md`），运行 `orch plan <run>`。它校验计划，有问题一次列全；通过后把任务追加进 `units.tsv`，并列出没有依赖关系、又改同一批文件的任务（它们会一前一后跑）。**非零退出就停下，按它列的改计划**，不手改 `units.tsv` 绕过去。
+3. 写 `.orch/<run>/plan.toml`（格式见 `<R>/references/store.md`）：每个任务的 `verify` 只圈它自己的测试，全库扫描、几个任务共用的、整套的写进计划最上面总的 `verify`。然后运行 `orch plan <run>`，它校验计划，有问题一次列全；通过后把任务追加进 `units.tsv`，并列出没有依赖关系、又改同一批文件的任务（它们会一前一后跑）。**非零退出就停下，按它列的改计划**，不手改 `units.tsv` 绕过去。
 4. 按 `<R>/references/store.md` 补全 `standing.md`。
 
 完成标准：`orch config` 退出码 0，`orch init` 成功，`orch plan` 通过，standing.md 写进了本次的约束，units.tsv 列出全部任务。
@@ -61,6 +61,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
      - 没评成 → 按 failure.md 处理这个评审者。
      - 退出码 6（修复在打转，或评审到了轮数上限）→ 按 failure.md 的「修复循环」换做法，不要再照常派一轮修复。
      - 你认为某条严重度标错了（major 其实不影响行为，或 minor 其实会出错），按级别：plan 写进 `gates.md` 问用户，auto、bypass 自己改判并记进 `decisions.tsv`；改判以后没有要修的了，用 `orch accept` 记成通过，理由写哪一条、为什么；反过来，验过的又要改，用 `orch mark <run> <task> fixing`，再照「要修」办，要修什么写进 `--note` 的文件。
+   - 有人报了时红时绿的测试（`followups` 或 minor 里写着「偶发」）→ 当场按 `<R>/references/failure.md` 的「测试时红时绿」登记、派人修，不留到收尾：每多一个 worker 碰上它，就多查一遍、多跑一遍。
    - 调研回来：先看它是谁的。任务本身就是调研的，没有评审这一步，抽查出处后 `orch accept`。来给别的任务帮忙的，抽查后把结论贴进要用它的 brief，或用 `--note` 发过去；**不 `orch accept`**，那会把它帮的那个任务整个记成通过。
    - blocked：`hc read` 看屏幕。是 Claude 的「信任此目录」对话框就 `hc keys <t> down enter`；其余权限请求和提问，按当前级别处理（modes.md）：plan 一律转给用户，auto 推不出才问，bypass 自己答并记下。**不替用户确认任何对外或不可逆的事**。
    - error / 退出 / 失败：读 `<R>/references/failure.md`。
@@ -93,7 +94,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 | 起 worker、`orch spawn` 没成功、窗口命名 | `<R>/references/window.md` |
 | 给 worker 发消息、等 worker、回答 worker 的提问、认一条通知是什么 | `<R>/references/protocol.md` |
 | 建账本、写计划、记账 | `<R>/references/store.md` |
-| worker 失败、出错、退出、失联；要不要问用户 | `<R>/references/failure.md` |
+| worker 失败、出错、退出、失联；测试时红时绿；要不要问用户 | `<R>/references/failure.md` |
 | 合并、交付、清理 worktree | `<R>/references/landing.md` |
 | 用户要改角色、模型、effort、agent、skill、并发数等配置 | `<R>/roles.toml` 文件头的注释 |
 | 要中断，或接手别的会话留下的编排 | `<R>/references/resume.md` |

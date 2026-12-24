@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Args } from "./args";
+import { checkCommand } from "./checks";
 import type { Config } from "./config";
 import { Exit, isReview, loadConfig, loadPlan, need, repoRoot, unitsText } from "./context";
 import { fixLoopProblem } from "./fix-loop";
@@ -67,14 +68,14 @@ function itemsOf(src: Source): readonly string[] {
   return ran.length > 0 ? [...items, `评审说验证没过。它跑过的命令和输出如下，没过的要修到通过：\n   ${indent(ran.join("\n"))}`] : items;
 }
 
-function fixText(task: string, dir: string, w: Worker, sources: readonly Source[], note: string, verify: string, reply: string): string {
+function fixText(task: string, dir: string, w: Worker, sources: readonly Source[], note: string, verify: string, check: string | undefined, reply: string): string {
   const items = sources.flatMap(itemsOf);
   return [
     `# ${task} 修复`,
     ...(sources.length > 0 ? [sources.map((x) => `${x.role} 评的是提交 ${x.sha}，结果文件 ${dir}/results/${x.file}`).join("\n")] : []),
     ...(items.length > 0 ? [`## 要修的\n\n${items.map((x, i) => `${i + 1}. ${x}`).join("\n")}`] : []),
     ...(note ? [`## 协调者补充（和上面不一致的，以这里为准）\n\n${note}`] : []),
-    `## 怎么验\n\n${verify ? `${verify}\n\n` : ""}每一条都要有跑过的命令和输出，写进结果文件的 evidence。`,
+    `## 怎么验\n\n${verify ? `${verify}\n\n` : ""}${check ? `改动全部提交以后，用这条命令跑它：\n${check}\n\n` : ""}每一条都要有跑过的命令和输出，写进结果文件的 evidence。`,
     `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新你的结果文件（你的 REPORT 段写的那个；${w.address} 的是 ${dir}/results/${resultName(task, w.role, w.attempt)}，换了人接手的不要写到它里面），${w.quiet ? "写好就停下，成功了不用发消息" : `再运行 hc send ${reply} "${task} done: <一句话结论>"`}。`,
     standingPart(dir),
   ].join("\n\n") + "\n";
@@ -122,7 +123,8 @@ export function cmdFix(args: Args): void {
 
   const plan = s.planned ? loadPlan(repo, runName) : undefined;
   const via = viaOf(cfg, w);
-  const file = writeNumbered(dir, task, "fix", fixText(task, dir, w, sources, note, plan?.tasks.find((t) => t.id === task)?.verify ?? "", replyAddress(s.coordinator, via)));
+  const verify = plan?.tasks.find((t) => t.id === task)?.verify ?? "";
+  const file = writeNumbered(dir, task, "fix", fixText(task, dir, w, sources, note, verify, checkCommand(s, task, w, verify), replyAddress(s.coordinator, via)));
   const name = file.slice(dir.length + 1);
   // 发不发得出去都记：换人接手的照这份清单做，评审者也要知道
   if (note) updateState(repo, runName, (now) => withDecision(now, task, { file }));

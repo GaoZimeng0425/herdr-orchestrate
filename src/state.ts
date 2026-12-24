@@ -65,6 +65,15 @@ export interface Start {
   readonly at: number;
 }
 
+/** orch check 在任务自己的目录里跑过一次计划里的 verify。 */
+export interface Check {
+  /** 在哪个提交上跑的：换了提交就不算数 */
+  readonly sha: string;
+  readonly cmd: string;
+  readonly log: string;
+  readonly passed: boolean;
+}
+
 export type Decision = { readonly file: string } | { readonly text: string };
 
 export interface TaskState {
@@ -73,6 +82,8 @@ export interface TaskState {
   readonly workers: readonly Worker[];
   /** 协调者给这个任务补充过、驳回过、答复过的：一个文件，或一行话。评审者要知道，不然会照旧标准再报一遍 */
   readonly decisions?: readonly Decision[];
+  /** 每次跑都记，没过的也记：同一个提交上先红后绿，评审者要知道 */
+  readonly checks?: readonly Check[];
   /** 从什么时候起占着名额和文件。撞上了，后来的等先来的：最早的那个总能往前走，不会互相等死 */
   readonly since?: number;
   /** 用户重开过的任务：重开时每个角色起到了第几个。评审轮数、失败都从这之后算 */
