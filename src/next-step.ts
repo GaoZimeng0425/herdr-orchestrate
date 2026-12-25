@@ -11,6 +11,14 @@ import { currentWorkers, latestOf, storeDir, type RunState, type Worker } from "
 
 const reviewers = (cfg: Config, workers: readonly Worker[]): readonly Worker[] => workers.filter((w) => cfg.roles[w.role] !== undefined && isReview(cfg.roles[w.role]!));
 
+/** 不改代码的任务交了结果以后怎么办。架构师要留到方案定下来：一 accept 它的终端就关了，和用户定的时候还要问它。 */
+export function afterResearch(cfg: Config, s: RunState, task: string, role: string): string {
+  const accept = `orch accept ${s.run} ${task} --reason`;
+  return cfg.roles[role]?.rules === "architect"
+    ? `方案交了：照 references/design.md 和用户定、写下来，定好以后再 ${accept} "方案定了"`
+    : `调研交了：抽查出处以后运行 ${accept} "<抽查了什么>"`;
+}
+
 /** 有人在干活、在等确认、不占名额的，都返回空。 */
 export function nextStep(cfg: Config, s: RunState, units: string, task: string): string | undefined {
   const row = unitRow(units, task);
@@ -28,7 +36,7 @@ export function nextStep(cfg: Config, s: RunState, units: string, task: string):
   if (row.state === "running") {
     if (!owner?.recorded) return `没有人在做，也没交过结果：${respawn("")}`;
     if (owner.recorded.failed) return `${role} 报了失败：按 failure.md 的重试表重派，${respawn(" --retry")}`;
-    if (!changesCode(s, row.role ?? "", task, (r) => cfg.roles[r]?.read_only ?? false)) return `调研交了：抽查出处以后 orch accept ${s.run} ${task} --reason "<抽查了什么>"`;
+    if (!changesCode(s, row.role ?? "", task, (r) => cfg.roles[r]?.read_only ?? false)) return afterResearch(cfg, s, task, row.role ?? "");
     return `${role} 交了，还没起评审：结果里有 questions 的先定下来，再 ${judge}`;
   }
   if (row.state === "review") {

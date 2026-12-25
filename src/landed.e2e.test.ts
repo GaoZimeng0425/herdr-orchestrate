@@ -13,10 +13,10 @@ beforeEach(() => { rig = makeRig(); });
 afterEach(() => rig.dispose());
 
 function setup(verify: string, mode = "bypass"): void {
-  expect(rig.orch("init", "r", "--mode", mode).code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", mode, "--design", "light").code).toBe(0);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
   rig.put(".orch/r/plan.toml", `goal = "g"\n${GOALS}${["A", "B"].map((id) => `[[tasks]]\nid = "${id}"\ntitle = "t"\nrole = "implementer"\ndeps = []\nfiles = ["${id}/"]\nverify = ${JSON.stringify(verify)}\n`).join("")}`);
-  expect(rig.orch("plan", "r").err).toBe("");
+  expect(rig.plan().err).toBe("");
 }
 function finish(id: string): void {
   const dir = `${rig.root}/repo-${id}`;

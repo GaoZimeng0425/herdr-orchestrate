@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import type { CommandAnswer } from "./asks";
+import type { DesignState } from "./design";
 import { replaceFile, withLock } from "./lock";
 import type { RunMode } from "./mode";
 
@@ -128,6 +129,8 @@ export interface RunState {
   readonly mode?: RunMode;
   /** 项目 .orch.toml 想换启动命令时，用户的答复。没有这一项就是没问过 */
   readonly projectCommand?: CommandAnswer;
+  /** 用户参与技术方案的程度，和方案定没定。加这项之前建的账本没有，不拦 */
+  readonly design?: DesignState;
   /** false：orch init 之后还没 orch plan，不起 worker；true：计划校验过了。旧账本没有这一项，不要求计划 */
   readonly planned?: boolean;
   /** true：units.tsv 的状态和 ledger.tsv 由 orch 记。旧账本没有这一项，照旧由协调者手工记 */

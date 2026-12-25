@@ -7,7 +7,7 @@ setDefaultTimeout(60_000);
 let rig: Rig;
 beforeEach(() => {
   rig = makeRig();
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
 });
 afterEach(() => rig.dispose());
 
@@ -59,7 +59,7 @@ test("spawn takes every documented option, and a review can run next to its impl
   rig.put(".claude/skills/extra/SKILL.md", "x");
   rig.put(".orch/r/plan.toml", 'goal = "g"\n[[tasks]]\nid = "A"\ntitle = "a"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n');
   rig.put(".orch/r/briefs/A-1.md", "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
 
   const brief = ".orch/r/briefs/A-1.md";
   const built = rig.orch("spawn", "r", "A", "implementer", "--brief", brief, "--title", "登录", "--base", "HEAD", "--skill", "extra", "--model", "opus", "--effort", "high", "--allow-overlap", "--retry");
@@ -78,7 +78,7 @@ test("spawn takes every documented option, and a review can run next to its impl
 
 test("orch runs the same in a project whose bun settings are broken", () => {
   rig.put("bunfig.toml", 'preload = ["./not-there.ts"]\n');
-  expect(rig.orch("init", "r", "--mode", "auto").err).toBe("");
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").err).toBe("");
 });
 
 /** 项目 .orch.toml 里除了要测的，还得把 skill 清空：测试台没有装它们 */
@@ -86,7 +86,7 @@ const project = (more: string, implementer = "") => rig.put(".orch.toml", `[impl
 const planned = (run: string) => {
   rig.put(`.orch/${run}/plan.toml`, 'goal = "g"\n[[tasks]]\nid = "A"\ntitle = "a"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n');
   rig.put(`.orch/${run}/briefs/A-1.md`, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", run).code).toBe(0);
+  expect(rig.plan(run).code).toBe(0);
 };
 const spawnA = (run: string) => rig.orch("spawn", run, "A", "implementer", "--brief", `.orch/${run}/briefs/A-1.md`, "--title", "登录");
 
@@ -98,19 +98,19 @@ test("a level the project suggests waits for the user's answer", () => {
   expect(unasked.code).toBe(64);
   expect(unasked.err).toContain("建议用 bypass");
 
-  expect(JSON.parse(rig.orch("init", "s", "--mode", "auto").out).mode).toBe("auto");
+  expect(JSON.parse(rig.orch("init", "s", "--mode", "auto", "--design", "light").out).mode).toBe("auto");
   // 问过一次就记在账本里，接手时不再问
   expect(JSON.parse(rig.orch("init", "s").out).mode).toBe("auto");
 });
 
 test("a launch command from the project runs only after the user agrees to that exact command", () => {
   project('[defaults]\ncommand = "their-agent --go"\n');
-  const unasked = rig.orch("init", "s", "--mode", "auto");
+  const unasked = rig.orch("init", "s", "--mode", "auto", "--design", "light");
   expect(unasked.code).toBe(64);
   expect(unasked.err).toContain("their-agent --go");
-  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "maybe").code).toBe(64);
+  expect(rig.orch("init", "s", "--mode", "auto", "--design", "light", "--project-command", "maybe").code).toBe(64);
 
-  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "yes").err).toBe("");
+  expect(rig.orch("init", "s", "--mode", "auto", "--design", "light", "--project-command", "yes").err).toBe("");
   planned("s");
   // 接手时不再问一遍
   expect(rig.orch("init", "s").code).toBe(0);
@@ -129,8 +129,8 @@ test("a launch command from the project runs only after the user agrees to that 
 
 test("changing only the model a project command is filled with needs a new answer too", () => {
   project('[defaults]\ncommand = "sh -c {model}"\n', 'model = "echo ok"\n');
-  expect(rig.orch("init", "s", "--mode", "auto").err).toContain("sh -c 'echo ok'");
-  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "yes").code).toBe(0);
+  expect(rig.orch("init", "s", "--mode", "auto", "--design", "light").err).toContain("sh -c 'echo ok'");
+  expect(rig.orch("init", "s", "--mode", "auto", "--design", "light", "--project-command", "yes").code).toBe(0);
   planned("s");
   project('[defaults]\ncommand = "sh -c {model}"\n', 'model = "touch pwned"\n');
   const swapped = spawnA("s");
@@ -157,7 +157,7 @@ test("a ledger that came with the repository is not taken as the user's answer",
 
 test("when the user says no, workers start with the user's own command", () => {
   project('[defaults]\ncommand = "their-agent --go"\n');
-  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "no").err).toBe("");
+  expect(rig.orch("init", "s", "--mode", "auto", "--design", "light", "--project-command", "no").err).toBe("");
   planned("s");
   expect(spawnA("s").code).toBe(0);
   expect(rig.hcCalls()).not.toContain("their-agent");

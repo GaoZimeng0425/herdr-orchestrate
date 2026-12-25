@@ -13,10 +13,10 @@ let rig: Rig;
 const task = (id: string, verify: string, deps: string[] = []) => `[[tasks]]\nid = "${id}"\ntitle = "任务${id}"\nrole = "implementer"\ndeps = ${JSON.stringify(deps)}\nfiles = ["${id}/"]\nverify = ${JSON.stringify(verify)}\n`;
 function plan(...parts: string[]): void {
   rig.put(".orch/r/plan.toml", `goal = "都做完"\n${parts.join("")}`);
-  expect(rig.orch("plan", "r").err).toBe("");
+  expect(rig.plan().err).toBe("");
 }
 function setup(mode = "auto"): void {
-  expect(rig.orch("init", "r", "--mode", mode).code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", mode, "--design", "light").code).toBe(0);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
 }
 beforeEach(() => { rig = makeRig(); });
@@ -534,7 +534,7 @@ test("the whole check cannot be marked as landed or dropped", () => {
 test("an old ledger is refused, and final is not a name for a task", () => {
   setup();
   rig.put(".orch/r/plan.toml", `goal = "g"\n${task("final", "true")}`);
-  expect(rig.orch("plan", "r").err).toContain("orch verify");
+  expect(rig.plan().err).toContain("orch verify");
   plan(task("A", "true"));
   rig.editRun(({ tracked: _, ...s }) => s);
   expect(verify().err).toContain("升级前");
@@ -698,11 +698,11 @@ test("the last reviewer's brief follows a changed total verify", () => {
 test("a plan whose tasks each bring their own verify is told it could have a total one", () => {
   setup();
   rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A", "bun test a")}${task("B", "bun test a b")}`);
-  expect(rig.orch("plan", "r").out).toContain("总的 verify");
+  expect(rig.plan().out).toContain("总的 verify");
   rig.put(".orch/r/plan.toml", `goal = "g"\nverify = "bun test"\n${task("A", "bun test a")}${task("B", "bun test a b")}`);
-  expect(rig.orch("plan", "r").out).not.toContain("总的 verify");
+  expect(rig.plan().out).not.toContain("总的 verify");
   rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A", "bun test")}${task("B", "bun test")}`);
-  expect(rig.orch("plan", "r").out).not.toContain("总的 verify");
+  expect(rig.plan().out).not.toContain("总的 verify");
 });
 
 test("after the first overall review, the next one only looks at what changed since", () => {

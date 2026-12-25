@@ -5,7 +5,7 @@ import { Exit, HOME, fullShaAt, isReview, loadConfig, need, readOnlyIn, repoRoot
 import { fixLoopProblem } from "./fix-loop";
 import { fixingConflicts } from "./gate";
 import { unitRow, type Conclusion, type UnitRow } from "./ledger";
-import { nextStep } from "./next-step";
+import { afterResearch, nextStep } from "./next-step";
 import { MARKS, acceptTask, acceptable, changesCode, markTask, recordResult, type Mark, type Recorded } from "./record";
 import { placeFor, runAt, type Place } from "./remote";
 import { pickResult, resultName, writtenSince } from "./results";
@@ -96,7 +96,7 @@ export function cmdResult(args: Args): void {
       const research = row !== undefined && !changesCode(s, row.role ?? "", task, readOnlyIn(cfg));
       const helper = row !== undefined && role.read_only && row.role !== roleName && (parsed as Record<string, unknown>).outcome === "succeeded";
       if (helper) process.stdout.write(`它是来帮忙的，${task} 的状态不因它改变。抽查出处以后，把结论贴进要用它的 brief，或用 orch fix、orch tell 的 --note 发过去\n`);
-      else if (research && (parsed as Record<string, unknown>).outcome === "succeeded") process.stdout.write(`没有评审这一步：抽查出处以后运行 orch accept ${runName} ${task} --reason "<抽查了什么>"\n`);
+      else if (research && (parsed as Record<string, unknown>).outcome === "succeeded") process.stdout.write(`没有评审这一步。${afterResearch(cfg, s, task, row.role ?? "")}\n`);
       else {
         const next = nextStep(cfg, loadState(repo, runName), readFileSync(`${storeDir(repo, runName)}/units.tsv`, "utf8"), task);
         if (next) process.stdout.write(`下一步：${next}\n`);
@@ -244,7 +244,7 @@ function printReview(review: Review, runName: string, task: string, file: string
     ...(count("blocker") + count("major") + count("minor") > 0 ? [`条数：blocker ${count("blocker")}、major ${count("major")}、minor ${count("minor")}`] : []),
     ...(review.fix.length > 0 ? ["要修的（证据见结果文件的 findings）：", ...review.fix.map((f) => `  [${f.severity}] ${f.at ? `${f.at} ` : ""}${f.summary}`)] : []),
     ...(review.unverified ? ["没验的验收点：", ...review.unverified.map((u) => `  ${unverifiedLabel(u.n, acceptance)}：${u.reason}`)] : []),
-    ...(own.length > 0 ? [`要另派任务修，不留到收尾（这轮前面的任务带来的。先 git blame 看一眼，是别人合进主线的就当「原来就有」；是这轮的，把修复写成新任务加进 plan.toml，deps 写带来它的任务和 ${task}，再 orch plan ${runName}）：`, ...own.map(row)] : []),
+    ...(own.length > 0 ? [`要另派任务修，不留到收尾（这轮前面的任务带来的。先 git blame 看一眼，是别人合进主线的就当「原来就有」；是这轮的，把修复写成新任务加进 plan.toml，deps 写带来它的任务和 ${task}，再 orch plan ${runName}；design.md 也加一节，再 orch design ${runName}）：`, ...own.map(row)] : []),
     ...(copy.length > 0 ? ["followups.md 抄这些（任务、文件:行、一句话、来自哪份结果文件）：", ...copy.map(row)] : []),
   ].join("\n") + "\n");
 }

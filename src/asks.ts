@@ -39,13 +39,24 @@ function modeQuestion(cfg: Config, source: ModeSource | undefined): readonly str
   return source === undefined ? ["缺少 --mode plan|auto|bypass：先在定框时问用户选哪一级（见 references/modes.md）"] : [];
 }
 
+export interface Given {
+  readonly modeSource: ModeSource | undefined;
+  /** --project-command */
+  readonly command: string | undefined;
+  /** 账本里记着的答复 */
+  readonly before: CommandAnswer | undefined;
+  /** 技术方案参与多深，还没问过 */
+  readonly designOpen: boolean;
+}
+
 /** orch init 带来的答复，或者账本里记着的。还有没问的就一次说全，不建账本。 */
-export function answersFor(cfg: Config, modeSource: ModeSource | undefined, given: string | undefined, before: CommandAnswer | undefined): CommandAnswer | undefined {
+export function answersFor(cfg: Config, { modeSource, command: given, before, designOpen }: Given): CommandAnswer | undefined {
   if (given !== undefined && !["yes", "no"].includes(given)) throw new Exit(64, `--project-command 只能是 yes（用户同意用项目的启动命令）或 no（用自己的），现在是 ${JSON.stringify(given)}`);
   if (given !== undefined && cfg.asks.commands.length === 0) throw new Exit(64, "项目没有想换启动命令，不用带 --project-command");
   const answer = given !== undefined ? { use: given === "yes", commands: plain(cfg.asks.commands) } : before;
   const open = [
     ...modeQuestion(cfg, modeSource),
+    ...(designOpen ? ["缺少 --design deep|light：问用户这次的技术方案想参与多深（见 references/design.md）"] : []),
     ...(answered(cfg, answer) ? [] : [`${question(cfg)}\n  同意就带上 --project-command yes，不同意带 --project-command no`]),
   ];
   if (open.length > 0) throw new Exit(64, `先问用户，再运行一次：\n${open.join("\n")}`);

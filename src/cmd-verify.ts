@@ -8,6 +8,7 @@ import { hasExited } from "./gone";
 import { lastReview, lastVerdict } from "./ledger";
 import { runLogged, tailOf } from "./limited";
 import { acceptanceItems } from "./brief";
+import { designPath, partToFollow } from "./design";
 import { fill } from "./naming";
 import { DONE_STATES, FINAL, parseUnits, type Plan, type PlanTask, type Unit } from "./plan";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
@@ -205,7 +206,7 @@ function sinceLast(j: Job, sha: string): readonly string[] {
 }
 
 /** 给评审者的 brief：验收点就是计划里的整体验收标准。 */
-function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: readonly string[], notes: readonly string[], start: string | undefined): string {
+function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: readonly string[], notes: readonly string[], start: string | undefined, design: string | undefined): string {
   return [
     `GOAL        核对整个编排做出来的东西：${j.plan.goal.replace(/\s+/g, " ")}`,
     "SCOPE       只读，不改任何文件",
@@ -213,6 +214,7 @@ function finalBrief(j: Job, final: FinalState, cmds: readonly string[], lost: re
     `            全部改动：git diff ${mustAt(j.place, ["git", "-C", j.place.repo, "rev-parse", "HEAD"])} ${final.sha}（已经合进主线的不在里面）`,
     ...(start ? [`            这轮编排从 ${start} 开始，已经合进主线的也要看：git diff ${start} ${final.sha}。这之后进来的，有问题照常定级；${start.slice(0, 12)} 里就有的才算「原来就有」`] : []),
     ...doneTasks(j.plan, j.units).map((t) => doneLine(j, t)),
+    ...(design ? [`            技术方案在 ${design}：合起来以后，方向和它写的不一样的，照实报`] : []),
     ...lost.map((l) => `            没做成的：${l}。靠它才成立的标准照实判 fail`),
     ...notes.map((n) => `            ${n}`),
     "ACCEPTANCE",
@@ -297,7 +299,8 @@ function verify(read: () => Job): void {
   const brief = `${j.dir}/briefs/${FINAL}-${(s.tasks[FINAL]?.workers.length ?? 0) + 1}.md`;
   // plan 级别用户可能改过 brief：说的还是这个提交、这些标准、跑过的这些命令，就用改过的
   const written = existsSync(brief) ? readFileSync(brief, "utf8") : "";
-  const fresh = finalBrief(j, final, cmds, lost, notes, s.start);
+  const guided = doneTasks(j.plan, j.units).some((t) => partToFollow(s, t.id));
+  const fresh = finalBrief(j, final, cmds, lost, notes, s.start, guided ? designPath(j.repo, j.run) : undefined);
   const stands = written.includes(final.sha) && same(acceptanceItems(written), acceptanceItems(fresh)) && cmds.every((c) => written.includes(ranLine(j, c)));
   if (!stands) writeFileSync(brief, fresh);
   const role = onlyReviewer(j.cfg);

@@ -11,12 +11,12 @@ let rig: Rig;
 
 beforeEach(() => {
   rig = makeRig();
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   const task = (id: string) => `[[tasks]]\nid = "${id}"\ntitle = "任务${id}"\nrole = "implementer"\ndeps = []\nfiles = ["src/same/"]\nverify = "bun test src/${id}"\n`;
   rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A")}${task("B")}`);
   rig.put(".orch/r/standing.md", "1. 不 push\n");
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
 });
 afterEach(() => rig.dispose());
 

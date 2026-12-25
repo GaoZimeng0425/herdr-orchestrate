@@ -11,12 +11,12 @@ let rig: Rig;
 
 beforeEach(() => {
   rig = makeRig();
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   const task = (id: string, files: string, deps: string[] = []) => `[[tasks]]\nid = "${id}"\ntitle = "任务${id}"\nrole = "implementer"\ndeps = ${JSON.stringify(deps)}\nfiles = ["${files}"]\nverify = "true"\n`;
   // B 依赖 A；C 和 A 改同一批文件；E 依赖 A 和 D；F 谁也不靠
   rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A", "src/a/")}${task("B", "src/b/", ["A"])}${task("C", "src/a/")}${task("D", "src/d/")}${task("E", "src/e/", ["A", "D"])}${task("F", "src/f/")}`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
 });
 afterEach(() => rig.dispose());
 
@@ -165,7 +165,7 @@ test("the reviewer can tell what this run brought in from what was there before 
   const b = commit("B", "src/b/b.txt");
   // 再运行一次 init 不改起点：主线这时可能已经往前走了
   rig.sh(["git", "commit", "-q", "--allow-empty", "-m", "later"]);
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   const before = rig.hcCalls().length;
   expect(review("B", b).err).toBe("");
   const told = rig.hcCalls().slice(before);
@@ -188,7 +188,7 @@ test("code merged in from another task counts as brought in by this run", () => 
 
 test("a run started before this was recorded is reviewed as before", () => {
   rig.editRun(({ start: _, ...s }) => s);
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   const a = finish("A", "src/a/a.txt");
   build("B");
   const b = commit("B", "src/b/b.txt");

@@ -10,10 +10,10 @@ let rig: Rig;
 
 beforeEach(() => {
   rig = makeRig();
-  expect(rig.orch("init", "r", "--mode", "plan").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "plan", "--design", "light").code).toBe(0);
   rig.put(".orch/r/plan.toml", `goal = "g"\n[[tasks]]\nid = "A"\ntitle = "登录"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n[[tasks]]\nid = "R"\ntitle = "调研"\nrole = "explorer"\ndeps = []\n`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
 });
 afterEach(() => rig.dispose());
 

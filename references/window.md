@@ -6,7 +6,7 @@
 orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--allow-overlap] [--retry]
 ```
 
-它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；评审直接用实现者的目录，那个目录用不了时才按 `--sha` 单独检出；评审必须给 `--sha` 和 `--task-brief`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 结果文件位置 + standing.md」作为第一条消息发过去（评审的还带上任务 brief 里切出来的验收点）。
+它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；评审直接用实现者的目录，那个目录用不了时才按 `--sha` 单独检出；评审必须给 `--sha` 和 `--task-brief`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 它要照做的那一节技术方案 + 结果文件位置 + standing.md」作为第一条消息发过去（评审的还带上任务 brief 里切出来的验收点）。
 
 `--title` 只在第一次起这个任务时必填。worker 地址、worktree、tab 都记在 `.orch/<run>/run.json`，由 orch 维护，你只读。
 
@@ -46,8 +46,9 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 - **1 / 64**：配置、参数或 git 出错，看报错修。认不得的参数、缺值的选项、多出来的词都是 64，命令什么也没做。按计划拦下来的也是 1，报错里写了下一步：
   - 编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
   - 项目 `.orch.toml` 想换启动命令，这一条用户还没看过（没问过，或者问过以后项目又改了）：把报错里的整条命令给用户看，再照提示运行 `orch init <run> --project-command yes`（或 `no`），然后重新起。`orch wait` 自动起评审时被这一条拦下的，以后不会自己补，也要你用 `orch spawn` 起。
+  - 技术方案还没定、定了以后又改过、这个任务在 `design.md` 里没有或者写着「待定」：照 design.md 定好，运行 `orch design <run>`，再来起。只拦会改代码的角色。
   - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
-  - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研）不受这一道拦。
+  - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研、架构）不受这一道拦。
   - 那台的名额满了（`max_parallel`）：报错里列了占着的任务，等其中一个到 verified。名额对新编排生效，旧账本（升级前建的）照旧自己数。
   - `standing.md` 顶上有 `STOP`：见 failure.md 的「停止线」。
   - 失败到了 `max_attempts`，或任务已经是 `failed` / `abandoned`：见 failure.md 的「重试」。
@@ -57,10 +58,10 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 
 `orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，不裁定；照提示让它补全，评错了提交的才重评（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 有验收点没验 / 待确认 / 结论不算数 / 没评成）、各严重度的条数、要修的条目、`followups.md` 要抄的行。最后一行写它记了什么账、下一步做什么。照这一段行动，不用回去数 findings。
 
-`orch result` 另有退出码 **4**：结果文件已经打出来了，但这个角色是只读的（roles.toml 里 `read_only = true`，现在是评审和调研），它的目录和起跑时不一样，输出里有改动清单；或者目录现在读不了，输出里是原因。这份结论先别用。
+`orch result` 另有退出码 **4**：结果文件已经打出来了，但这个角色是只读的（roles.toml 里 `read_only = true`，现在是评审、调研和架构），它的目录和起跑时不一样，输出里有改动清单；或者目录现在读不了，输出里是原因。这份结论先别用。
 
 - 清单是它改的：评审结论作废。它用的是实现者的目录，先把它改的撤掉，再重评；没撤干净的，`orch spawn` 会拒绝。
-- 改动落在仓库根目录（调研直接跑在那里）：拿去问用户，不要自己还原。
+- 改动落在仓库根目录（调研、架构直接跑在那里）：拿去问用户，不要自己还原。
 - 清单是别人改的（比如你自己刚在仓库根目录动了文件）：结论照常用；评审没有要修的，用 `orch accept` 记成通过。
 - 核对只看 HEAD 和没提交改动的清单：被 .gitignore 忽略的文件、本来就没提交的文件又改了内容，这两类看不见。
 - 账本里没记快照的 worker（加这项核对之前起的）不核对，照常退出 0。
@@ -72,7 +73,7 @@ worker 里运行 `orch` 命令都是退出码 **5**：worker 不向下派工，�
 ## 窗口命名
 
 - tab 名 = 任务 + 阶段：`A 登录接口 · 实现` → `· 评审` → `· 修复 #1` → `A 登录接口 ✓`；熔断是 `✗`。tab 名由 `spawn`、`result`、`accept`、`mark` 跟着状态自动改，想显示别的用 `orch stage <run> <task> <阶段>`。
-- pane 名 = 角色（`实现` / `评审` / `修复` / `调研`），重试带 `#n`。
+- pane 名 = 角色（`实现` / `评审` / `修复` / `调研` / `架构`），重试带 `#n`。
 - hc 终端名 `orch-<run>-<task>-<role>-<4 位后缀>` 显示在 Agents 侧栏，挂在你下面。hc 限 32 个字符，放不下时去掉 run，还放不下就截短任务和角色；后缀保证不重名，不用为了名字长度改任务 id。
 - 运行状态（working / blocked / done）由 Herdr 的状态点表示，名字里不写。
 - 不切换用户正在看的 tab。还没开工的任务不建 tab。
@@ -84,8 +85,8 @@ worker 里运行 `orch` 命令都是退出码 **5**：worker 不向下派工，�
 | 谁 | 什么时候算干完 |
 |---|---|
 | 评审 | 结论读过、记了账。停下来问的、结果不合格要重写的不算 |
-| 来帮忙的调研 | 结果读过 |
-| 实现、修 bug、任务本身就是调研 | 任务到了 verified / landed / failed / abandoned。之前一直留着，评审说要修还找它 |
+| 来帮忙的调研、架构 | 结果读过 |
+| 实现、修 bug、任务本身就是调研或技术方案 | 任务到了 verified / landed / failed / abandoned。之前一直留着，评审说要修还找它 |
 | 换人接手以后的原实现者 | 新的起来就关，在不在干活都关：两个人不能同时改一个目录 |
 
 - 还欠着结果的不关（比如 verified 以后又用 `orch tell` 派了活）。正在收尾的、状态查不到的、用户正看着的 tab，这次不关，下一条 orch 命令再看。

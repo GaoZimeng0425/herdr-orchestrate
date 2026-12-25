@@ -3,6 +3,7 @@ import type { Args } from "./args";
 import { answersFor, mustBeOwnLedger } from "./asks";
 import { mainLine } from "./base";
 import { resolveRole, resolveSkills, type Config } from "./config";
+import { DESIGN_TEMPLATE, designHold, parseDepth, type DesignState } from "./design";
 import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, stopLine, unitsText } from "./context";
 import { deciding, limitOf, occupied, startingIn, withStarting } from "./gate";
 import { hintsFor } from "./hints";
@@ -70,6 +71,13 @@ function runModeArg<T>(pick: () => T): T {
 const cutOff = (tasks: RunState["tasks"]): RunState["tasks"] => Object.fromEntries(Object.entries(tasks).map(([id, t]) =>
   [id, { ...t, workers: t.workers.map((w) => (w.owes === undefined || w.closed ? w : { ...w, cut: true })) }]));
 
+/** 浅换成深：之前定的有些没给用户看过，要重新过一遍。版本指纹留着，才说得出哪些变了。 */
+function designAfter(before: DesignState | undefined, depth: DesignState["depth"] | undefined): DesignState | undefined {
+  if (depth === undefined) return before;
+  const reopen = before?.depth === "light" && depth === "deep" && before.settled;
+  return { ...before, depth, ...(reopen ? { settled: { ...reopen, whole: "" } } : {}) };
+}
+
 export function cmdInit(args: Args): void {
   const { pos, opt } = args;
   const runName = need(pos[0], "run 名");
@@ -79,7 +87,10 @@ export function cmdInit(args: Args): void {
   mustBeOwnLedger(repo, runName);
   const prev = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : null;
   const picked = runModeArg(() => pickRunMode(opt.mode?.[0], prev?.mode, cfg.defaults.mode));
-  const projectCommand = answersFor(cfg, picked?.source, opt["project-command"]?.[0], prev?.projectCommand);
+  const asked = opt.design?.[0];
+  const depth = asked === undefined ? undefined : runModeArg(() => parseDepth(asked));
+  // 加这项之前建的账本不问，也不拦
+  const projectCommand = answersFor(cfg, { modeSource: picked?.source, command: opt["project-command"]?.[0], before: prev?.projectCommand, designOpen: prev === null && depth === undefined });
   // 哪儿都没定级别的，上一行已经报错退出了
   const { mode, source: modeSource } = picked!;
   mkdirSync(`${dir}/briefs`, { recursive: true });
@@ -100,13 +111,15 @@ export function cmdInit(args: Args): void {
     const now = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : undefined;
     // 只在建账本时记：再运行 init 时主线可能已经有这轮的代码了。旧账本不补，补了也是错的
     const start = now ? now.start : mainLine(placeFor(cfg, repo, HOME, undefined)).sha;
-    const next: RunState = { ...(start ? { start } : {}), ...(projectCommand ? { projectCommand } : {}), ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now && now.coordinator !== coordinator ? cutOff(now.tasks) : now?.tasks ?? {} };
+    const design = designAfter(now?.design, depth);
+    const next: RunState = { ...(start ? { start } : {}), ...(projectCommand ? { projectCommand } : {}), ...(design ? { design } : {}), ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now && now.coordinator !== coordinator ? cutOff(now.tasks) : now?.tasks ?? {} };
     saveState(next);
     return next;
   });
   const { planned } = saved;
+  if (saved.design) ensureFile(`${dir}/design.md`, DESIGN_TEMPLATE);
   const renamed = rename("tab", home.tab, coordinatorTitle(runName, mode));
-  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, modeSource, planned, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
+  process.stdout.write(JSON.stringify({ store: dir, space: home.space, coordinator, mode, modeSource, design: saved.design?.depth ?? null, planned, landing: landingFor(mode, cfg.defaults.landing), tabRenamed: renamed }) + "\n");
 }
 
 /** 用户中途换级别：从下一个决定起按新级别，账本和协调者 tab 名同步改。 */
@@ -144,7 +157,8 @@ export function cmdPlan(args: Args): void {
     if (fresh.length > 0) replaceFile(unitsPath, (before === "" ? `${UNITS_HEADER}\n` : before.endsWith("\n") ? before : `${before}\n`) + `${fresh.map(unitsLine).join("\n")}\n`);
     return fresh;
   });
-  updateState(repo, runName, (now) => ({ ...now, planned: true }));
+  const s = updateState(repo, runName, (now) => ({ ...now, planned: true }));
+  const undesigned = plan.tasks.filter((t) => plan.writers.has(t.id) && designHold(s, t.id)).map((t) => t.id);
   const overlaps = overlapsIn(plan);
   const checks = new Set(plan.tasks.filter((t) => plan.writers.has(t.id)).map((t) => t.verify)).size;
   process.stdout.write([
@@ -154,7 +168,9 @@ export function cmdPlan(args: Args): void {
       ...overlaps.map((o) => `  ${o.a} 和 ${o.b}：${o.paths.join("、")}`),
     ] : []),
     ...(!plan.verify && checks > 1 ? [`没写总的 verify：整体验证会把 ${checks} 条任务的 verify 逐个跑，它们都盖到的测试就跑 ${checks} 遍。有重叠的，在计划最上面写一条总的 verify（见 store.md）。`] : []),
-    "下一步：补全 standing.md，然后 orch ready 看现在能起哪些。",
+    undesigned.length > 0
+      ? `下一步：定技术方案（见 references/design.md）。${undesigned.join("、")} 都要在 design.md 的「各任务」里有一节，再运行 orch design ${runName}，才起得了。`
+      : "下一步：补全 standing.md，然后 orch ready 看现在能起哪些。",
   ].join("\n") + "\n");
 }
 
@@ -189,7 +205,9 @@ export function cmdReady(args: Args): void {
   for (const u of units) {
     if (DONE_STATES.includes(u.state) || ["failed", "abandoned"].includes(u.state) || BUSY_STATES.includes(u.state)) continue;
     const r = readinessOf(plan, units, u.id, false);
+    const hold = plan.writers.has(u.id) ? designHold(s, u.id) : undefined;
     if (r === undefined) outside.push(u.id);
+    else if (hold) waits.push(`  ${u.id}  ${hold}`);
     else if (r.state === "ready") can.push(`  ${u.id}`);
     else waits.push(`  ${u.id}  ${r.why}`);
   }

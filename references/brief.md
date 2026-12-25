@@ -14,7 +14,7 @@ TIMEBOX     大致时限；到点交部分结果并停下
 FORBIDDEN   本任务特有的禁止事项（通用禁令已在角色守则里）
 ```
 
-SKILLS、结果文件位置、协调者地址、standing.md 全文由 `orch spawn` 自动附上，brief 里不写。本任务额外要读的 skill 用 `--skill <名>` 加。
+SKILLS、结果文件位置、协调者地址、standing.md 全文、技术方案里这个任务的那一节（见 design.md）由 `orch spawn` 自动附上，brief 里不写。本任务额外要读的 skill 用 `--skill <名>` 加。
 
 - **哪一栏填不出来，就不准起这个 worker**：说明这件活还没想清楚，先补清楚或拆小。
 - 按任务大小调整：一条命令的小活，压成一段话即可，但 GOAL、SCOPE、VERIFY 不能少；要评审的再加 ACCEPTANCE。

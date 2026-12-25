@@ -3,6 +3,7 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
   fixer: "修复",
   reviewer: "评审",
   explorer: "调研",
+  architect: "架构",
 };
 
 export function fill(pattern: string, vars: Readonly<Record<string, string | undefined>>): string {

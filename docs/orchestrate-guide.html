@@ -127,6 +127,7 @@ button{font:inherit;color:inherit;cursor:pointer}
   <a href="#why">为什么这样设计</a>
   <a href="#verdict">评审回来怎么走</a>
   <a href="#modes">三个级别</a>
+  <a href="#design">技术方案由谁定</a>
   <a href="#use">怎么用</a>
   <a href="#trouble">卡住了怎么办</a>
   <a href="#config">配置和账本</a>
@@ -158,9 +159,10 @@ button{font:inherit;color:inherit;cursor:pointer}
   </svg>
   </div>
 
-  <p>worker（实现者、评审者等）跑在 <code>hc</code> 起的终端里，在 Herdr 里每个任务一个 tab，同一任务的 worker 在里面分屏，你随时能点进去看。角色一共四种：</p>
+  <p>worker（实现者、评审者等）跑在 <code>hc</code> 起的终端里，在 Herdr 里每个任务一个 tab，同一任务的 worker 在里面分屏，你随时能点进去看。角色一共五种：</p>
   <div class="scroll"><table>
     <tr><th>角色</th><th>做什么</th><th>在哪干活</th><th>默认模型</th></tr>
+    <tr><td>架构师 architect</td><td>开工前看整批任务，给出几个方向和代价，由你或协调者选</td><td>仓库根目录，只读</td><td>opus，xhigh</td></tr>
     <tr><td>实现者 implementer</td><td>写功能</td><td>独立的 worktree 和分支</td><td>opus，xhigh</td></tr>
     <tr><td>修 bug 者 fixer</td><td>先复现（能写测试就写一条会失败的），再修</td><td>同上</td><td>opus，xhigh</td></tr>
     <tr><td>评审者 reviewer</td><td>核对验证的记录（没有就自己跑），逐条核对验收点</td><td>实现者的目录，只看只跑、不许改</td><td>opus，high</td></tr>
@@ -275,18 +277,39 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 <section id="modes">
   <h2>三个级别：决定什么时候停下来问你</h2>
-  <p>开始时选一个，中途可以换。级别只管你参与多少，不影响评审的严格程度。</p>
+  <p>开始时选一个，中途可以换。级别只管流程停不停下来问你，不影响评审的严格程度。技术方案由谁定是另外问的，见<a href="#design">下一节</a>。</p>
   <div class="scroll"><table>
     <tr><th></th><th>plan</th><th>auto（推荐）</th><th>bypass</th></tr>
     <tr><td>开工前</td><td>等你说开始</td><td>等你说开始</td><td>讲完就开始</td></tr>
     <tr><td>任务说明</td><td>每份都给你看过再派</td><td>自己定，一行告诉你</td><td>自己定，记下来</td></tr>
     <tr><td>实现完起评审</td><td>你看过再起</td><td>自动起</td><td>自动起</td></tr>
     <tr><td>worker 提问</td><td>都转给你</td><td>推不出答案才问你</td><td>自己答，记下依据</td></tr>
-    <tr><td>大决策</td><td>问你</td><td>问你</td><td>自己定，记下依据</td></tr>
+    <tr><td>产品上的大决策（改做哪些、做成什么样）</td><td>问你</td><td>问你</td><td>自己定，记下依据</td></tr>
     <tr><td>合并</td><td>只交分支，你来合</td><td>默认你来合，可以授权它合</td><td>全部做完、整体验证通过，它一次合</td></tr>
-    <tr><td>适合</td><td>方案没定、风险高</td><td>大多数时候</td><td>任务清楚、错了好回退</td></tr>
+    <tr><td>适合</td><td>风险高，想逐步看</td><td>大多数时候</td><td>任务清楚、错了好回退</td></tr>
   </table></div>
   <div class="note"><p>三个级别有同一条底线：对外发消息、删分支或数据、force-push、部署、花钱，都要停下来等你，bypass 也一样。</p></div>
+</section>
+
+<section id="design">
+  <h2>技术方案由谁定</h2>
+  <p>开始时和级别一起问你，两样随便搭配。比如「深参与 + bypass」：方案都由你定，定完就不再打扰你。</p>
+  <div class="scroll"><table>
+    <tr><th></th><th>你定</th><th>协调者定，记下来</th></tr>
+    <tr><td>深参与</td><td>几乎每个任务的技术方案</td><td>只有错别字和一两行的改动</td></tr>
+    <tr><td>浅参与（推荐）</td><td>大问题</td><td>其余的</td></tr>
+  </table></div>
+  <p><b>大问题</b>，占一条就算：加新依赖，或者放着现成的库不用、自己写一大块；改数据怎么存、改接口；一次改动好几个模块的结构；推翻你以前定过的；做完以后很难改回来。</p>
+  <h3>怎么定</h3>
+  <ol>
+    <li>协调者派一个<b>架构师</b>，只读代码，看的是整批任务，不是其中一个。它给出两三个方向，各写好处、代价、以后改主意有多难。整批都是小改时不派。</li>
+    <li>协调者拿着它一轮一轮问你：先定整体方向，再定难的那几个任务。每题都带推荐答案。事实由它们去查，你只做选择。</li>
+    <li>定好的写进 <code>design.md</code>：选了什么、没选什么、为什么、每个任务照着怎么做。</li>
+    <li>实现者收到自己要照做的那一节，评审者拿同一份核对。</li>
+  </ol>
+  <p>方案没定，<code>orch</code> 不让会改代码的 worker 起来，评审也等着。定了以后又改过，也要重新定一次，它会列出该告诉谁。</p>
+  <p>做到一半发现方案走不通，或者冒出新的大问题，只停那一个任务来问你，bypass 也一样。别的任务照常做。</p>
+  <div class="note"><p>早先有一个任务，实现者自己写了两千多行图片解析，后来换成现成的库返工。动手之前问一句「用库还是自己写」，就省下了。</p></div>
 </section>
 
 <section id="use">
@@ -302,16 +325,17 @@ command -v orch     # 应该打印出路径
 orch config         # 在你的项目根目录运行，退出码 0 才算配好</code></pre>
   <p>需要先装好 <code>git</code>、<code>bun</code>、<code>hc</code>、<code>herdr-app</code>。报冲突的那几项要处理掉，否则 Claude 读到的可能还是旧版 skill。</p>
 
-  <h3>每次用：你要做的四件事</h3>
+  <h3>每次用：你要做的五件事</h3>
   <ol>
     <li><b>在 Herdr 的 tab 里</b>打开 Claude Code，进到要改的 git 仓库。协调者必须跑在 hc 终端里，普通终端里 <code>orch init</code> 会报错。</li>
     <li><b>说清目标。</b>比如：
-<pre>用编排模式，级别 auto。
+<pre>用编排模式，级别 auto，技术方案浅参与。
 做收藏功能：未登录点收藏要弹登录框，登录后能看到自己的收藏列表。
 登录接口和个人页可以分开做。不要改 src/payment/。
 做完交分支，我自己合并。</pre>
       已经有任务清单的，告诉它清单在哪就行，比如「用 orch 模式，把这份清单里没做完的做掉」：它先取回整份清单，排成任务框架给你看。</li>
     <li><b>认真看它给出的任务框架，再说「开始」。</b>这是你花时间最值的地方，看四点：完成条件能不能数出来；任务之间的依赖对不对；每个任务能改的路径有没有写宽；验证命令通过了，是不是真能说明功能成了。</li>
+    <li><b>定技术方案。</b>它会一轮一轮问你，每题带推荐答案，同意就回「都同意」。浅参与又没有大问题时，这一步没有你的事。</li>
     <li><b>等它来找你。</b>每处理完一件事它会用一行告诉你进展。要你定的会单独问。</li>
   </ol>
 
@@ -320,7 +344,8 @@ orch config         # 在你的项目根目录运行，退出码 0 才算配好<
     <tr><th>你说</th><th>它会做</th></tr>
     <tr><td>现在到哪了</td><td><code>orch ready fav</code>，列出各状态有几个、谁在等谁、哪些等它动手</td></tr>
     <tr><td>改成 bypass，后面不用问我</td><td><code>orch mode fav bypass</code>，从下一个决定起生效</td></tr>
-    <tr><td>再加一个任务</td><td>写进 <code>plan.toml</code>，再跑一次 <code>orch plan fav</code></td></tr>
+    <tr><td>后面的技术方案我都要自己定</td><td><code>orch init fav --design deep</code>，已经定的也给你重新过一遍</td></tr>
+    <tr><td>再加一个任务</td><td>写进 <code>plan.toml</code>，再跑一次 <code>orch plan fav</code>；要写代码的，方案也补上一节，跑 <code>orch design fav</code></td></tr>
     <tr><td>先停一下</td><td>在 <code>standing.md</code> 顶上写 <code>STOP:</code>，不再起新的，并通知在跑的 worker</td></tr>
     <tr><td>这个任务不做了</td><td><code>orch mark fav profile abandoned</code></td></tr>
     <tr><td>这条评审意见不用修</td><td>写进补充说明，<code>orch fix … --note</code>；或 <code>orch accept</code> 并记理由。之后的评审者会看到</td></tr>
@@ -371,10 +396,11 @@ skills = ["ub-mode", "typescript-best-practices"]   # 列表是整个替换，�
   <div class="scroll"><table>
     <tr><th>文件</th><th>内容</th><th>谁写</th></tr>
     <tr><td>plan.toml</td><td>目标、任务、依赖、能改的路径、验证命令</td><td>协调者</td></tr>
+    <tr><td>design.md</td><td>技术方案：选了什么、没选什么、你定过什么、每个任务照着怎么做</td><td>协调者</td></tr>
     <tr><td>units.tsv</td><td>每个任务现在什么状态、在哪个分支</td><td>orch</td></tr>
     <tr><td>ledger.tsv</td><td>每次评审的结论，只追加</td><td>orch</td></tr>
     <tr><td>briefs/</td><td>发给 worker 的任务说明和修复清单</td><td>协调者、orch</td></tr>
-    <tr><td>results/</td><td>worker 交的结果，每轮各留一份</td><td>worker</td></tr>
+    <tr><td>results/</td><td>worker 交的结果，每轮各留一份；架构师的分析也在这里</td><td>worker</td></tr>
     <tr><td>standing.md</td><td>这次编排一直有效的约束，每个 worker 都会收到</td><td>协调者</td></tr>
     <tr><td>gates.md</td><td>等你拍板的事</td><td>协调者</td></tr>
     <tr><td>decisions.tsv</td><td>它替你做的决定和依据</td><td>协调者</td></tr>
@@ -396,6 +422,7 @@ skills = ["ub-mode", "typescript-best-practices"]   # 列表是整个替换，�
     <tr><th>想知道</th><th>看</th></tr>
     <tr><td>有哪些命令</td><td><code>src/cli.ts</code></td></tr>
     <tr><td>一个任务能不能起</td><td><code>src/gate.ts</code>，依赖和文件重叠在 <code>src/plan.ts</code></td></tr>
+    <tr><td>技术方案定没定、谁该照哪一节做</td><td><code>src/design.ts</code>、<code>src/cmd-design.ts</code></td></tr>
     <tr><td>起一个 worker 的全过程</td><td><code>src/cmd-spawn.ts</code>，发出去的第一条消息在 <code>src/message.ts</code></td></tr>
     <tr><td>怎么等、怎么自动起评审</td><td><code>src/cmd-wait.ts</code>、<code>src/auto-review.ts</code></td></tr>
     <tr><td>评审用哪个目录</td><td><code>src/shared-dir.ts</code></td></tr>
@@ -433,15 +460,18 @@ const COORD = ["编排 · fav · auto", "协调者"];
 const STEPS = [
   { who: "你和协调者", title: "讲清要做什么，说「开始」", cmd: "（对话）", kind: DEMO,
     text: "<p>协调者把目标拆成任务，讲给你听：做哪几件、谁依赖谁、各改哪些文件、怎么算完。</p><p>auto 级别下，你说了开始它才动手。</p>",
-    out: "完成条件：2 个任务全部 verified，按 stack 交付\n\nlogin    登录接口  只改 src/auth/\nprofile  个人页    只改 src/profile/，等 login\n\n级别 auto。可以开始吗？", s: [null, null], tabs: [["你的会话", ""]] },
-  { who: "协调者运行 orch", title: "建账本", cmd: "orch init fav --mode auto", kind: REAL,
-    text: "<p><code>fav</code> 是这次编排的名字，后面每条命令都带它。</p><p>账本建在 <code>.orch/fav/</code>。<code>landing: stack</code> 的意思是最后交分支给你，由你合并。</p>",
-    out: '{"store":"~/repo/.orch/fav","space":"sp1","coordinator":"t1",\n "mode":"auto","modeSource":"flag","planned":false,\n "landing":"stack","tabRenamed":true}', s: [null, null], tabs: [COORD] },
+    out: "完成条件：2 个任务全部 verified，按 stack 交付\n\nlogin    登录接口  只改 src/auth/\nprofile  个人页    只改 src/profile/，等 login\n\n级别 auto，技术方案浅参与。可以开始吗？", s: [null, null], tabs: [["你的会话", ""]] },
+  { who: "协调者运行 orch", title: "建账本", cmd: "orch init fav --mode auto --design light", kind: REAL,
+    text: "<p><code>fav</code> 是这次编排的名字，后面每条命令都带它。</p><p><code>--design light</code> 是浅参与：技术上只有大问题问你。</p><p>账本建在 <code>.orch/fav/</code>。<code>landing: stack</code> 的意思是最后交分支给你，由你合并。</p>",
+    out: '{"store":"~/repo/.orch/fav","space":"sp1","coordinator":"t1",\n "mode":"auto","modeSource":"flag","design":"light",\n "planned":false, "landing":"stack","tabRenamed":true}', s: [null, null], tabs: [COORD] },
   { who: "协调者写，orch 校验", title: "写计划", cmd: "orch plan fav", kind: REAL,
     text: "<p>协调者把任务写进 <code>plan.toml</code>。依赖成环、漏写路径、验收标准没人认领，都会在这里一次报全。</p><p>没有依赖的任务是 <code>ready</code>，有依赖的是 <code>pending</code>。</p>",
-    out: "计划通过：2 个任务，1 条整体验收标准都有任务认领。往 units.tsv 追加了 login、profile。\n没写总的 verify：整体验证会把 2 条任务的 verify 逐个跑，它们都盖到的测试就跑 2 遍。有重叠的，在计划最上面写一条总的 verify（见 store.md）。\n下一步：补全 standing.md，然后 orch ready 看现在能起哪些。\n\n$ orch ready fav\n共 2 个任务：ready 1、pending 1。\n在跑 0 个，上限 4。\n现在可以起：\n  login\n等着：\n  profile  等 login（现在 ready）到 verified", s: ["ready", "pending"], tabs: [COORD] },
+    out: "计划通过：2 个任务，1 条整体验收标准都有任务认领。往 units.tsv 追加了 login、profile。\n没写总的 verify：整体验证会把 2 条任务的 verify 逐个跑，它们都盖到的测试就跑 2 遍。有重叠的，在计划最上面写一条总的 verify（见 store.md）。\n下一步：定技术方案（见 references/design.md）。login、profile 都要在 design.md 的「各任务」里有一节，再运行 orch design fav，才起得了。", s: ["ready", "pending"], tabs: [COORD] },
+  { who: "你和协调者", title: "定技术方案", cmd: "orch design fav", kind: REAL,
+    text: "<p>这批只有一个大问题：登录会话存哪。协调者问过你，写进 <code>design.md</code>，再让 <code>orch</code> 记下定的是这一版。之前硬要起 login，会被拦下。</p><p>任务多、不好拆的时候，这一步之前会先派一个架构师看整批任务，见「技术方案由谁定」。</p>",
+    out: "$ cat design.md\n## 方向\n会话交给 login 一处管，别的任务只调它的接口\n## 没选的\n- 会话存内存：服务一重启，所有人都掉线\n## 用户定的\n- 会话存哪：存数据库，不存内存\n## 各任务\n### login 登录接口\n会话存 sessions 表。登录、退出两个接口由这个任务写。\n### profile 个人页\n只调用 login 的接口，不自己查会话。\n\n$ orch design fav\n技术方案定了（浅参与）。照方案做的：login、profile；不用方案的：无。\n下一步：orch ready fav\n\n$ orch ready fav\n共 2 个任务：ready 1、pending 1。\n在跑 0 个，上限 4。\n现在可以起：\n  login\n等着：\n  profile  等 login（现在 ready）到 verified", s: ["ready", "pending"], tabs: [COORD] },
   { who: "协调者运行 orch", title: "派出第一个实现者", cmd: "orch spawn fav login implementer --brief … --title 登录接口", kind: REAL,
-    text: "<p>一条命令做完：建 worktree 和分支、起终端、等它就绪、把守则和任务说明发过去。</p><p>任务说明（brief）是 worker 唯一知道的东西，它看不到你们的对话。</p><p>这时硬要起 profile 会被拦下，见右边。</p>",
+    text: "<p>一条命令做完：建 worktree 和分支、起终端、等它就绪、把守则、任务说明和它要照做的那一节方案发过去。</p><p>worker 只知道这些，它看不到你们的对话。</p><p>这时硬要起 profile 会被拦下，见右边。</p>",
     out: '{"address":"t91","name":"orch-fav-login-implementer-hm4p",\n "worktree":"~/repo-login","delivered":true}\n\n$ orch spawn fav profile implementer …\norch spawn: 任务 profile 现在不能起，等 login（现在 ready）到 verified。', s: ["running", "pending"], tabs: [COORD, ["login 登录接口 · 实现", "实现 t91"]] },
   { who: "实现者", title: "写代码，提交，写结果文件", cmd: "results/login-implementer-1.json", kind: DEMO,
     text: "<p>实现者只在自己的分支提交，不推送、不合并。做完写一份结果文件：改到哪个提交、跑过什么命令、输出是什么。</p><p>它自己做主的小决定写进 <code>deviations</code>，拿不准的大事停下来问。</p>",

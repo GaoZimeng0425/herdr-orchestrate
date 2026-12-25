@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { acceptanceItems } from "./brief";
 import type { Config, Role } from "./config";
 import { HOME, SKILL_DIR, fullShaAt, isReview, loadPlan, stopLine } from "./context";
+import { designHold } from "./design";
 import { unitRow } from "./ledger";
 import { placeFor, runAt } from "./remote";
 import { resultName } from "./results";
@@ -63,6 +64,8 @@ export function reviewJob(cfg: Config, s: RunState, units: string, task: string,
   if (!["running", "fixing"].includes(row.state ?? "")) return `任务已经是 ${row.state}。它又提交了东西的话，对最新的提交重新起评审`;
   const stop = stopLine(s.repo, s.run);
   if (stop) return `standing.md 顶上写着「${stop}」`;
+  const hold = designHold(s, task);
+  if (hold) return hold;
   if (list(result.questions).length > 0) return "它留了问题在 questions 里";
   const reviewer = onlyReviewer(cfg);
   if (typeof reviewer === "number") return `配置里有 ${reviewer} 个 result = "review" 的角色，不知道该起哪个`;

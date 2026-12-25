@@ -22,6 +22,7 @@
 #   写代码（实现、修复）—— opus + xhigh。为了少返工，和 pstack 的默认一致。
 #   没人兜底、但活是核对（评审）—— opus + high。
 #   协调者看出处就能抽查（调研）—— sonnet + medium。
+#   定方向（架构）—— opus + xhigh。选错了，后面每个任务都跟着错。
 # effort 基本不决定花费（每轮开销主要是重读上下文），它决定的是质量：按需要给，不为了省钱压。
 #
 # 另一台机器（可选，一般写在项目 .orch.toml，属于个人环境）：
@@ -81,6 +82,14 @@ worktree = "none"
 read_only = true
 model = "sonnet"                           # 只读调研，每条结论都带出处，协调者抽查得到
 effort = "medium"
+
+[architect]
+rules = "architect"
+skills = ["how", "architect"]
+worktree = "none"
+read_only = true                           # 只出方案，由用户或协调者定，代码留给实现者
+model = "opus"
+effort = "xhigh"
 
 [coordinator]
 skills = ["show-me-your-work"]

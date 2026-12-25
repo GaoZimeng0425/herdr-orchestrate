@@ -15,10 +15,10 @@ beforeEach(() => {
 afterEach(() => rig.dispose());
 
 function setup(verify: string, mode = "auto"): void {
-  expect(rig.orch("init", "r", "--mode", mode).code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", mode, "--design", "light").code).toBe(0);
   rig.put(".orch/r/plan.toml", `goal = "g"\n[[tasks]]\nid = "A"\ntitle = "登录"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = ${JSON.stringify(verify)}\n`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
   expect(rig.orch("spawn", "r", "A", "implementer", "--brief", BRIEF, "--title", "登录").err).toBe("");
 }
 const dir = () => `${rig.root}/repo-A`;

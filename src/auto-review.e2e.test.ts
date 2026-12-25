@@ -9,10 +9,10 @@ const BRIEF = ".orch/r/briefs/A-1.md";
 let rig: Rig;
 
 function setup(mode: string): void {
-  expect(rig.orch("init", "r", "--mode", mode).code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", mode, "--design", "light").code).toBe(0);
   rig.put(".orch/r/plan.toml", `goal = "g"\n[[tasks]]\nid = "A"\ntitle = "登录"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = "bun test src/login"\n`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
   expect(rig.orch("spawn", "r", "A", "implementer", "--brief", BRIEF, "--title", "登录").code).toBe(0);
 }
 beforeEach(() => {
@@ -64,11 +64,11 @@ test("what was skipped or left for later is told to the coordinator", () => {
 });
 
 test("work handed in while another review is starting is reviewed as well", () => {
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   const task = (id: string) => `[[tasks]]\nid = "${id}"\ntitle = "t"\nrole = "implementer"\ndeps = []\nfiles = ["${id}/"]\nverify = "true"\n`;
   rig.put(".orch/r/plan.toml", `goal = "g"\n${task("A")}${task("B")}`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  rig.orch("plan", "r");
+  rig.plan();
   for (const id of ["A", "B"]) rig.orch("spawn", "r", id, "implementer", "--brief", BRIEF, "--title", "t");
   handIn(commit());
   const other = `${rig.root}/repo-B`;

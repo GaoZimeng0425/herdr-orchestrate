@@ -11,10 +11,10 @@ beforeEach(() => { rig = makeRig(); });
 afterEach(() => rig.dispose());
 
 function setup(role = "implementer"): void {
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   rig.put(".orch/r/plan.toml", `goal = "g"\n[[tasks]]\nid = "A"\ntitle = "登录"\nrole = "${role}"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").err).toBe("");
+  expect(rig.plan().err).toBe("");
   expect(rig.orch("spawn", "r", "A", role, "--brief", BRIEF, "--title", "登录").err).toBe("");
 }
 function commit(): string {

@@ -6,7 +6,8 @@ import { autoReviewed } from "./auto-review";
 import { branchFrom, dropBranch, missingFrom, partsFor, reviewBase, type Part } from "./base";
 import { acceptanceItems } from "./brief";
 import { checkCommand, ranLines } from "./checks";
-import { parseEffort, resolveRole } from "./config";
+import { parseEffort, resolveRole, type Role } from "./config";
+import { designHold, designPath, partToFollow } from "./design";
 import { Exit, HOME, SKILL_DIR, fullShaAt, isReview, loadConfig, loadPlan, loadUnits, need, repoRoot, skillsAt, stopLine, unitsText } from "./context";
 import { admit } from "./gate";
 import { hasExited } from "./gone";
@@ -88,7 +89,16 @@ function lastCheck(s: RunState, task: string, w: Worker, minutes: number): Messa
   return command ? { command, verify, minutes } : undefined;
 }
 
-function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills: readonly string[], rules: string, place: Place, minutes: number): void {
+/** 定好的技术方案里它要照做的那一节。来帮忙的调研不给。 */
+function designFor(s: RunState, task: string, role: Role, via: string | undefined): MessageParts["design"] {
+  const review = isReview(role);
+  const part = role.read_only && !review ? undefined : partToFollow(s, task);
+  return part ? { part, file: whereIs(designPath(s.repo, s.run), via), review } : undefined;
+}
+
+function deliver(p: ReturnType<typeof prepare>, w: Worker): void {
+  const { state: s, task, briefPath, skills, rules, place } = p;
+  const minutes = p.cfg.defaults.verify_minutes;
   waitReady(s, task, w, briefPath);
   const via = place.via;
   // 另一台的仓库里可能还没有这个提交：给了也查不了，就不给
@@ -99,6 +109,7 @@ function deliver(s: RunState, task: string, w: Worker, briefPath: string, skills
     rules,
     skills,
     brief: readFileSync(briefPath, "utf8"),
+    design: designFor(s, task, p.role, via),
     acceptance: w.acceptance,
     range: w.sha && w.base ? { base: w.base, sha: w.sha, apart: w.apart, start } : undefined,
     check: lastCheck(s, task, w, minutes),
@@ -175,11 +186,23 @@ function prepare(args: Args, phase: "spawn" | "deliver") {
   return { runName, task, roleName, repo, cfg, role, state, prevTask, place, skills: skills.paths, rules: readFileSync(rulesPath, "utf8"), briefPath, opt, bool, review };
 }
 
+/** 方案没定，会改代码的不发任务，评它的也不发：照没定的写、照没定的评，都要重来。架构师、调研、整体验证不等。 */
+function mustBeDesigned(p: ReturnType<typeof prepare>): void {
+  const { state: s, task, role } = p;
+  if (!s.design || !s.planned) return;
+  const inPlan = loadPlan(p.repo, p.runName);
+  if (role.read_only && !(isReview(role) && inPlan.writers.has(task))) return;
+  const hold = inPlan.tasks.some((t) => t.id === task) ? designHold(s, task)
+    : `任务 ${task} 不在计划里：先写进 plan.toml，运行 orch plan ${p.runName}，再给它在 design.md 的「各任务」里加一节，运行 orch design ${p.runName}`;
+  if (hold) throw new Exit(1, `任务没有发给 ${p.roleName}。${hold}`);
+}
+
 export function cmdSpawn(args: Args): void {
   const p = prepare(args, "spawn");
   const { state: state0, prevTask, place } = p;
   const stop = stopLine(p.repo, p.runName);
   if (stop && !p.bool.has("despite-stop")) throw new Exit(1, `standing.md 顶上写着「${stop}」，不起新的 worker。原因修好了就删掉那一行；这个 worker 就是派去修这个原因的，带 --despite-stop`);
+  mustBeDesigned(p);
   // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
   const sameRole = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
   const whole = p.task === FINAL && state0.final !== undefined;
@@ -272,7 +295,7 @@ function launch(p: ReturnType<typeof prepare>, l: Launch): void {
   }
   rename("tab", tab, tabTitle(p.task, title, paneTitle(p.roleName, attempt)));
   rename("pane", adopt.pane, paneTitle(p.roleName, attempt));
-  deliver(state0, p.task, worker, p.briefPath, p.skills, p.rules, place, p.cfg.defaults.verify_minutes);
+  deliver(p, worker);
   process.stdout.write(JSON.stringify({ address: launched.address, name, machine: place.machine ?? null, worktree: dir, tab, delivered: true, ...(made.missing ? { missingUpstream: made.missing.map((x) => x.name) } : {}) }) + "\n");
 }
 
@@ -283,6 +306,7 @@ export function cmdDeliver(args: Args): void {
   if (!w) throw new Exit(1, `任务 ${p.task} 没有 ${p.roleName} worker`);
   if (w.delivered) throw new Exit(1, `${w.address} 的任务已经送达过，不重发；要追加内容用 ${s.tracked ? "orch tell" : "hc send"}`);
   if (w.machine !== p.place.machine) throw new Exit(1, `${w.address} 在 ${w.machine ?? "本机"}，与 --on 不一致`);
-  deliver(s, p.task, w, p.briefPath, p.skills, p.rules, p.place, p.cfg.defaults.verify_minutes);
+  mustBeDesigned(p);
+  deliver(p, w);
   process.stdout.write(JSON.stringify({ address: w.address, delivered: true }) + "\n");
 }

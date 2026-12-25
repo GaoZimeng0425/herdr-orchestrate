@@ -10,11 +10,11 @@ const BRIEF = ".orch/r/briefs/A-1.md";
 let rig: Rig;
 beforeEach(() => {
   rig = makeRig();
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   rig.put(".orch/r/plan.toml", `goal = "g"\n[[acceptance]]\nid = "G1"\ntext = "能登录"\ntasks = ["A"]\n[[tasks]]\nid = "A"\ntitle = "登录"\nrole = "fixer"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n`);
   rig.put(".orch.toml", "[fixer]\nskills = []\n[implementer]\nskills = []\n[reviewer]\nskills = []\n");
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").err).toBe("");
+  expect(rig.plan().err).toBe("");
   expect(rig.orch("spawn", "r", "A", "fixer", "--brief", BRIEF, "--title", "登录").err).toBe("");
 });
 afterEach(() => rig.dispose());

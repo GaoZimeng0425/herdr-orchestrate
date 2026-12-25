@@ -141,7 +141,7 @@ export function strayTasks(cfg: Config, plan: Plan, units: readonly Unit[]): { r
 }
 
 /** 整体核对说要修时怎么办：没有原来的实现者可以发回，写成新任务。 */
-export const fixHint = (mainSha: string | undefined): string => `把修复写成一个新任务加进 plan.toml（deps 写涉及的任务，它的分支会自动接在它们后面）${mainSha ? `，brief 里写明第一步先合并主线的 ${mainSha.slice(0, 12)}：主线后来的改动不在它的分支里` : ""}；orch plan、orch spawn，到 verified 以后再运行一次 orch verify`;
+export const fixHint = (mainSha: string | undefined): string => `把修复写成一个新任务加进 plan.toml（deps 写涉及的任务，它的分支会自动接在它们后面）${mainSha ? `，brief 里写明第一步先合并主线的 ${mainSha.slice(0, 12)}：主线后来的改动不在它的分支里` : ""}；orch plan、orch design、orch spawn，到 verified 以后再运行一次 orch verify`;
 
 /** 这个任务是不是整体验证。是就返回要修时怎么办，别的任务返回空。 */
 export const finalFixHint = (s: RunState, task: string): string | undefined => (task === FINAL && s.final ? fixHint(s.final.main) : undefined);

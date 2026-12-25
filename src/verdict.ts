@@ -1,4 +1,4 @@
-// 结果文件的核对和评审结论的判定。规矩来自 SKILL.md 第 4 步和 references/store.md：这里把它们变成代码，
+// 结果文件的核对和评审结论的判定。规矩来自 SKILL.md 第 5 步和 references/store.md：这里把它们变成代码，
 // 协调者照 orch 打出来的结论行动，不自己读 findings 数条数。
 
 export const OUTCOMES = ["succeeded", "failed", "blocked"] as const;

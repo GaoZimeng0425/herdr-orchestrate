@@ -6,6 +6,8 @@ export interface MessageParts {
   readonly reportPath: string;
   readonly coordinator: string;
   readonly standing: string;
+  /** 定好的技术方案里，这个任务要照做的那一节；整份在 file（已经写明怎么读） */
+  readonly design?: { readonly part: string; readonly file: string; readonly review: boolean };
   /** 按评审校验的角色：任务 brief 的验收点，按编号附给 worker 逐条交代 */
   readonly acceptance?: readonly string[];
   /** 评审：这个任务自己的改动从哪个提交到哪个提交 */
@@ -51,6 +53,15 @@ const decisionsNote = (xs: readonly string[]): string => [
   ...xs.map((x) => `- ${x}`),
 ].join("\n");
 
+const designNote = (d: NonNullable<MessageParts["design"]>): string => [
+  d.review ? "## DESIGN（这个任务该照着做的技术方案）" : "## DESIGN（定好的技术方案，照它做）",
+  d.part,
+  `整体方向、没选哪些、为什么：${d.file}`,
+  d.review
+    ? "代码和它对不上的（换了方向，没用它定的库，存储或接口和写的不一样），报 major。方向没变、实现者在 deviations 里写明了的小调整，不报。"
+    : "照着做不下去（库不支持、接口对不上、代价比写的大很多），按守则第 3 档停下来问，写清卡在哪、有哪几个办法，不自己换方案。方向不变的小调整自己定，写进 deviations。",
+].join("\n\n");
+
 const checkNote = (c: NonNullable<MessageParts["check"]>): string => [
   "## 最后验证",
   `改动全部提交以后运行：\n${c.command}`,
@@ -67,6 +78,7 @@ export function buildMessage(p: MessageParts): string {
     p.rules.trim(),
     `## SKILLS（开工前完整读这些文件并照做）\n${skills}`,
     `## BRIEF\n${p.brief.trim()}`,
+    ...(p.design ? [designNote(p.design)] : []),
     ...(p.acceptance
       ? [`## ACCEPTANCE（任务 brief 的验收点，逐条交代，一条不能漏）\n${p.acceptance.map((a, i) => `${i + 1}. ${a}`).join("\n")}\n\n结果文件的 coverage 按上面的编号逐条对应（写法见守则）。orch result 读结果时会核对，缺一条、多一条，结果都读不出来。`]
       : []),

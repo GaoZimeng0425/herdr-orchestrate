@@ -5,12 +5,13 @@
 
 | 文件 | 写者 | 内容 |
 |---|---|---|
-| `run.json` | `orch` 命令 | 级别（`mode`）、用户对项目启动命令的答复（`projectCommand`）、有没有计划（`planned`）、这轮开始时主线的提交（`start`，用来分清旧问题和这轮带来的）、worker 地址、worktree、tab；只读角色起跑时的目录快照；评审检出的提交和它的代码指纹；整体验证合了哪些提交、过了哪些命令；你给每个任务补充、驳回、答复过什么（`decisions`，起评审时附给评审者）；你只读，换级别用 `orch mode` |
+| `run.json` | `orch` 命令 | 级别（`mode`）、用户对项目启动命令的答复（`projectCommand`）、用户参与技术方案的程度和定下来的是哪一版（`design`）、有没有计划（`planned`）、这轮开始时主线的提交（`start`，用来分清旧问题和这轮带来的）、worker 地址、worktree、tab；只读角色起跑时的目录快照；评审检出的提交和它的代码指纹；整体验证合了哪些提交、过了哪些命令；你给每个任务补充、驳回、答复过什么（`decisions`，起评审时附给评审者）；你只读，换级别用 `orch mode` |
 | `standing.md` | 协调者 | 常驻指令（见 brief.md） |
 | `plan.toml` | 协调者 | 计划：任务、依赖、能改的路径；`orch plan` 校验（见下面） |
+| `design.md` | 协调者 | 定好的技术方案：方向、没选的、用户定的、各任务照做的部分；`orch design` 校验（格式见 design.md） |
 | `units.tsv` | `orch` 命令 | 一个任务一行，原地更新；你只读 |
 | `briefs/` | 协调者 | `<task>-<attempt>.md` 起 worker 的 brief；`<task>-review-<n>.md` 评审 brief；`<task>-fix<n>.md`、`<task>-note<n>.md` 是发给在跑的 worker 的追加内容，由 `orch fix`、`orch tell` 写（见 protocol.md） |
-| `results/<task>-<role>-<n>.json`，及同目录的 `.md` | 该任务这个角色的 worker | 结果文件，n 是这个角色第几次起 worker，每轮评审各留一份；`orch result` 读最新一轮，每次读到新内容另存一份到 `results/history/<task>-<role>-<n>.<k>.json`，修复覆盖了原文件也找得回上一版。brief 里可以引用已经有的结果文件，不要自己指定 worker 往哪写，`orch spawn` 会拒绝。调研报告、要长说明的问题另写 `.md`（`<task>-<role>-q<n>.md`） |
+| `results/<task>-<role>-<n>.json`，及同目录的 `.md` | 该任务这个角色的 worker | 结果文件，n 是这个角色第几次起 worker，每轮评审各留一份；`orch result` 读最新一轮，每次读到新内容另存一份到 `results/history/<task>-<role>-<n>.<k>.json`，修复覆盖了原文件也找得回上一版。架构师的分析是 `<task>-architect-<n>.md`。brief 里可以引用已经有的结果文件，不要自己指定 worker 往哪写，`orch spawn` 会拒绝。调研报告、要长说明的问题另写 `.md`（`<task>-<role>-q<n>.md`） |
 | `results/<task>-check-<n>.log` | orch | 实现者每次运行 `orch check` 的完整输出；是哪个提交、过没过记在 `run.json` 里 |
 | `followups.md` | 协调者 | 评审裁定为 minor、留到收尾一次修的条目：任务、文件:行、一句话、来自哪份结果文件 |
 | `ledger.tsv` | `orch` 命令 | 评审结论和协调者的确认，只追加；你只读 |
@@ -21,7 +22,7 @@
 
 ## plan.toml
 
-协调者在布置时写，`orch plan <run>` 校验；有问题就不生成任务清单，把问题一次列全。
+协调者在定方案时写，`orch plan <run>` 校验；有问题就不生成任务清单，把问题一次列全。
 
 ```toml
 goal = "2 个任务全部 verified，按 stack 交付"
@@ -61,7 +62,7 @@ verify = "bun test src/profile"
   - `deps`：必须先到 verified 的任务。不能依赖计划里没有的任务，不能成环。
   - `files`：能改的路径，相对仓库根；目录以 `/` 结尾，支持 `*` 和 `**`。带通配符的只算第一个通配符前面的目录，罩住下面的全部（`src/a*.ts` 和 `src/b*.ts` 算都改 `src/`）。
   - `verify`：能证明这个任务成了的命令，在仓库根目录跑，只圈它自己的测试：每个要评审的提交都会完整跑一遍。跑完不能在目录里留下没提交、也没被忽略的文件，不然 `orch check` 不记。整体验证时会在别的目录里再跑一遍，不要写死 worktree 的路径。
-  - 调研、评审这类只读角色（`read_only = true`）不改文件，`files`、`verify` 可以不写。
+  - 架构师、调研、评审这类只读角色（`read_only = true`）不改文件，`files`、`verify` 可以不写。
 
 每个任务的验收点不写在计划里，写在它的 brief 的 ACCEPTANCE 栏（见 brief.md）：起评审时 orch 从那里切出来，逐条核对。
 
@@ -90,7 +91,7 @@ state 取值：`pending`（依赖未满足）→ `ready` → `running` → `revi
 
 `final` 这一行是 `orch verify` 起评审时加的，不在计划里，不占名额。
 
-直接写进表里、不在计划里的任务，`orch ready` 单列出来，`orch spawn` 不查它的依赖和文件。
+直接写进表里、不在计划里的任务，`orch ready` 单列出来，不查它的依赖和文件；会改代码的 `orch spawn` 不起，先补进计划和 `design.md`。
 
 ## 结果文件（worker 写）
 

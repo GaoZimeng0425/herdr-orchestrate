@@ -13,12 +13,12 @@ const config = (defaults: string, rest = "") => rig.put(".orch.toml", `${ROLES}[
 
 beforeEach(() => {
   rig = makeRig();
-  expect(rig.orch("init", "r", "--mode", "auto").code).toBe(0);
+  expect(rig.orch("init", "r", "--mode", "auto", "--design", "light").code).toBe(0);
   const task = (id: string, files: string) => `[[tasks]]\nid = "${id}"\ntitle = "任务${id}"\nrole = "implementer"\ndeps = []\nfiles = ["${files}"]\nverify = "true"\n`;
   // E 和 F 改同一批文件
   rig.put(".orch/r/plan.toml", `goal = "g"\n${["A", "B", "C", "D"].map((id) => task(id, `src/${id}/`)).join("")}${task("E", "src/same/")}${task("F", "src/same/")}`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
 });
 afterEach(() => rig.dispose());
 
@@ -324,7 +324,7 @@ test("after a reopen the implementer's machine is still known", () => {
 
 test("a task under way goes on when the one it was built on is sent back", () => {
   rig.put(".orch/r/plan.toml", rig.store("plan.toml").replace(/(id = "F"[\s\S]*?deps = )\[\]/, '$1["E"]'));
-  expect(rig.orch("plan", "r").code).toBe(0);
+  expect(rig.plan().code).toBe(0);
   expect(build("F").err).toContain("等 E");
   build("E");
   const e = commit("E");

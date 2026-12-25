@@ -54,11 +54,22 @@ export function makeRig() {
   stub("herdr-app", HERDR(herdrLog));
   sh(["git", "init", "-q", "-b", "main"]);
   sh(["git", "commit", "-q", "--allow-empty", "-m", "init"]);
-  put(".orch.toml", "[implementer]\nskills = []\n[reviewer]\nskills = []\n[explorer]\nskills = []\n");
+  put(".orch.toml", "[implementer]\nskills = []\n[reviewer]\nskills = []\n[explorer]\nskills = []\n[architect]\nskills = []\n");
+
+  const orch = (...args: string[]) => sh([ORCH, ...args]);
+  /** 运行 orch plan。技术方案不是这条测试要看的：过了就给每个会改代码的任务写「不用方案」，定下来。返回 orch plan 的输出 */
+  const plan = (run = "r"): Ran => {
+    const planned = orch("plan", run);
+    if (planned.code !== 0) return planned;
+    const { tasks } = Bun.TOML.parse(read(`${repo}/.orch/${run}/plan.toml`)) as { tasks: { id: string }[] };
+    put(`.orch/${run}/design.md`, `## 各任务\n${tasks.map((t) => `### ${t.id}\n不用方案：测试\n`).join("")}`);
+    const settled = orch("design", run);
+    if (settled.code !== 0) throw new Error(settled.err);
+    return planned;
+  };
 
   return {
-    root, repo, env, sh, stub, put, orchPath: ORCH,
-    orch: (...args: string[]) => sh([ORCH, ...args]),
+    root, repo, env, sh, stub, put, orch, plan, orchPath: ORCH,
     orchAsync: (...args: string[]) => Bun.spawn([ORCH, ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" }).exited,
     hcCalls: () => read(hcLog),
     herdrCalls: () => read(herdrLog),
