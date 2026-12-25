@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: 编排模式：协调者把一批任务派给 hc 起的 worker agent（各占一个 worktree、在 Herdr 里各开一个具名 tab），收结果、派评审、记账、落地。Use when the user asks for 编排模式 / orch / orchestrate, whatever the work is (a Jira list, a backlog, a single ticket), or to fan a batch of code tasks out to parallel worker agents and get the results back.
+description: 编排模式：协调者把一批任务派给 hc 起的 worker agent（各占一个 worktree、在 Herdr 里各开一个具名 tab），收结果、派评审、记账、落地。Use when the user asks for 编排模式 / orch / orchestrate, whatever the work is (a task list, a single task), or to fan a batch of code tasks out to parallel worker agents and get the results back.
 ---
 
 # 编排模式
@@ -17,7 +17,7 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 ### 1. 定框
 
 - **用户点名了编排（「编排模式」「用 orch」「/orchestrate」），就编排**：任务少、改动小也照走下面的步骤。你觉得不值得，讲框架时说一句，由用户改主意。用户没点名、是你自己想到用编排的，一个 agent 在本会话里就能做完时，告诉用户，直接做。
-- 任务来自 Jira 列表、待办清单的：先取回整份列表，每条都进任务表（不做的写明为什么），票号写进任务标题。每条读到定得下角色、路径、验证命令为止；要大量翻代码才定得下的，立一个 `explorer` 任务去查。读的时候看出来该怎么改，写进那个任务的 brief。
+- 用户给的是一份任务清单（不管放在哪）：先取回整份，每条都进任务表（不做的写明为什么），原来有编号的写进任务标题。每条读到定得下角色、路径、验证命令为止；要大量翻代码才定得下的，立一个 `explorer` 任务去查。读的时候看出来该怎么改，写进那个任务的 brief。
 - 写出**完成条件**，要能数：「5 个任务全部 verified，且按落地方式交付」。
 - 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验证命令，第 2 步写进计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。每个任务的验收点写在它自己的 brief 里（ACCEPTANCE 栏，见 brief.md），评审按它逐条核对。
 - 不加「合到一起」「整体回归」「凑成一个 PR」这类任务：第 5 步的 `orch verify` 就是做这个的，加了等于同样的测试和评审多做一遍。要分批交付的，每批单独一个编排。
