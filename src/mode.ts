@@ -16,7 +16,7 @@ export function landingFor(mode: RunMode, configured: Landing): Landing {
   return configured;
 }
 
-/** 级别从哪来。命令行和账本是用户这一侧的；配置默认只可能来自全局 roles.toml（项目 .orch.toml 不许写，见 config.ts）。 */
+/** 级别从哪来。命令行和账本是用户这一侧的；配置默认只可能来自全局 roles.toml（项目 .orch.toml 写的只是建议，见 asks.ts）。 */
 export type ModeSource = "flag" | "ledger" | "config";
 
 /** 命令行 > 账本里已有的 > 配置默认，连同它从哪来。都没有时返回 undefined：协调者要先问用户。 */

@@ -363,7 +363,8 @@ merge_message = "chore: merge {task}"   # 提交钩子有格式要求时，改�
 [implementer]
 effort = "high"             # 这个项目的活简单，降一档
 skills = ["ub-mode", "typescript-best-practices"]   # 列表是整个替换，不是追加</code></pre>
-  <p>有两样项目配置里不能写：级别（<code>mode</code>），以及自动合并（<code>landing = "full"</code>）。项目文件会跟着代码被别人克隆走，不该替人决定要不要被问。改完运行 <code>orch config</code> 检查。</p>
+  <p>项目文件会跟着代码被别人克隆走，所以有三样不由它说了算。级别（<code>mode</code>）和启动命令（<code>command</code>）写了只算建议，开编排时先问你，你同意才用，只管这一次。自动合并（<code>landing = "full"</code>）不能写，写了会报错。改完运行 <code>orch config</code> 检查。</p>
+  <p>想让评审换一个 agent，改 <code>roles.toml</code> 里 <code>[reviewer]</code> 的 <code>command</code>。建议换，不强制：同一个 agent 写和评，容易漏掉同样的问题。</p>
 
   <h3>账本里有什么</h3>
   <p>每次编排在仓库根有一个 <code>.orch/&lt;run&gt;/</code>，不会被 git 提交。想知道发生过什么，看这些：</p>

@@ -1,14 +1,16 @@
 # 角色配置。项目根的 .orch.toml 可逐项覆盖（同样的表结构）：
 # 同名的键整体替换，列表也是整个替换、不追加；没写的键沿用这里的值。拼错的键会报错。
 # 改完运行 orch config 校验，并查看每个角色最终用的命令和 skill 路径。
-# 例外：defaults.mode 和 defaults.landing = "full" 只能写在这里。项目 .orch.toml 跟着代码走，别人克隆下来就带着它，
-# 它只能把编排管得更严（比如 landing = "stack"），不能替用户决定这一轮人参与多少；写了 orch config 会报错。
+# 例外：有三样只有用户能定。项目 .orch.toml 跟着代码走，别人克隆下来就带着它，写在那里不会直接生效：
+#   defaults.mode、各处的 command   算项目的建议：开编排时先给用户看，同意了才用，只管那一轮
+#   defaults.landing = "full"       写了 orch config 会报错，项目里只能写 "stack"
 #
 # 角色的键：
 #   rules            守则文件名，对应 roles/<rules>.md
 #   skills           必读 skill，按「项目 .claude/skills → 全局 ~/.claude/skills」查找，找不到就报错
 #   optional_skills  可选 skill，协调者按需用 orch spawn --skill 加上
-#   command          启动 worker 的命令（不写就用 defaults.command），换 agent 改这里。可用占位符 {model} {effort}
+#   command          启动 worker 的命令（不写就用 defaults.command），换 agent 改这里。可用占位符 {model} {effort}。
+#                    worker 不往下派活：Claude 用 --disallowedTools=Agent 关掉起子 agent 的工具，换成别家的要按它的办法另外关
 #   model            模型（不写就用 defaults.model）：Claude Code 的别名（opus / sonnet / haiku 等）或完整模型名
 #   effort           effort 档位（不写就用 defaults.effort）：low / medium / high / xhigh / max
 #                    只换一次派发不改这里：orch spawn --model <名> --effort <档>，只影响这一个 worker
@@ -39,10 +41,10 @@ max_review_rounds = 5                      # 同一任务最多评审几轮。�
 verify_minutes = 30                        # 整体验证里一条命令最多跑几分钟，到点停掉、当没过。全量测试更久的，在项目 .orch.toml 里调大
 merge_message = "接上 {task}"              # 自动把前面任务的代码合进来时用的提交说明，占位符 {task} {run}。仓库的提交钩子要求别的格式，在项目 .orch.toml 里改
 landing = "stack"                          # auto 级别下的落地方式。stack：用户合并；full：整体验证通过后由协调者一次合并（需用户授权）。plan 固定 stack，bypass 固定 full。项目 .orch.toml 里只能写 stack
-# mode = "auto"                            # 编排级别 plan / auto / bypass，见 references/modes.md。不写时协调者在定框时问用户。只能写在这里，项目 .orch.toml 里写会报错
+# mode = "auto"                            # 编排级别 plan / auto / bypass，见 references/modes.md。不写时协调者在定框时问用户。项目 .orch.toml 里写的只算建议
 worktree_dir = "../{repo}-{task}"          # 占位符：{repo} {task} {run} {role}
 branch = "orch/{run}/{task}"
-command = "claude-login --model {model} --effort {effort}"   # 占位符换成该角色的 model / effort，自动带引号
+command = "claude-login --model {model} --effort {effort} --disallowedTools=Agent"   # 占位符换成该角色的 model / effort，自动带引号
 model = "opus"                             # 别名跟着最新版本走；要固定版本就写完整模型名
 effort = "high"
 
@@ -64,7 +66,7 @@ effort = "xhigh"
 [reviewer]
 rules = "reviewer"
 skills = ["blast-radius", "principle-minimize-reader-load", "principle-test-behavior-not-implementation", "principle-prove-it-works"]
-# command = "opencode --standalone --auto"   # 待修：opencode 不会提交 hc send 粘贴进去的多行消息
+# command = "opencode --standalone --auto"   # 建议评审换一家，不强制。2026-12-25 试 opencode 2.6.7：收得到多行消息，但 3 分钟没回复，原因没查，换之前先试一次
 worktree = "task"                          # 直接在实现者的目录里评，不另外检出、不用重装依赖；那个目录用不了时（在另一台、已经删了）才单独检出
 read_only = true                           # 产出是结论，不该动代码；动了，orch result 会指出来
 model = "opus"                             # 最后一道关卡，漏掉的 blocker 没有别人兜

@@ -12,9 +12,11 @@ import { workerRefusal } from "./ready";
 
 const USAGE = `orch：编排模式的固定步骤
 
-  orch config                                   合并并校验配置，解析 skill 路径
+  orch config                                   合并并校验配置，解析 skill 路径；asks 是项目想要、得先问用户的，hints 是建议
   orch init <run> --mode <plan|auto|bypass>     建账本，定位空间，记下级别，给协调者 tab 改名
-                                                （配置里有 defaults.mode、或账本里已有级别时可省略 --mode）
+                                                （配置里有 defaults.mode、或账本里已有级别时可省略 --mode）；
+                                                项目 .orch.toml 建议了级别、想换启动命令的，没问过用户就停下；
+                                                命令的答复用 --project-command <yes|no> 带上，记进账本，项目又改了命令要重新问
   orch mode <run> <plan|auto|bypass>            中途换级别
   orch plan <run>                               校验 .orch/<run>/plan.toml，把新任务追加进 units.tsv；有问题时一次列全
   orch ready <run>                              各状态有几个任务、现在能起哪些、哪些在等谁（依赖没到 verified，或在跑的任务在改同一批文件）
@@ -59,7 +61,7 @@ const USAGE = `orch：编排模式的固定步骤
 
 const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly spec: ArgSpec }> = {
   config: { run: cmdConfig, spec: { pos: 0 } },
-  init: { run: cmdInit, spec: { pos: 1, opts: ["mode"] } },
+  init: { run: cmdInit, spec: { pos: 1, opts: ["mode", "project-command"] } },
   mode: { run: cmdMode, spec: { pos: 2 } },
   plan: { run: cmdPlan, spec: { pos: 1 } },
   ready: { run: cmdReady, spec: { pos: 1 } },

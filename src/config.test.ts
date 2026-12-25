@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseConfig, parseEffort, resolveRole, resolveSkills, requireMachine } from "./config";
+import { parseConfig, parseEffort, resolveRole, resolveSkills, requireMachine, withProjectCommands } from "./config";
 
 const GLOBAL = `
 [defaults]
@@ -76,10 +76,28 @@ skills = ["code-review"]
     expect(() => parseConfig(GLOBAL.replace('effort = "high"\n', 'effort = "high"\nmode = "manual"\n'), null)).toThrow("defaults.mode");
   });
 
-  test("a project file cannot choose the level, in either direction", () => {
+  test("a project file can only suggest a level; the user's own stays in force", () => {
     // 项目 .orch.toml 跟着代码走，别人克隆下来就带着它：不能替用户决定这一轮人参与多少
-    expect(() => parseConfig(GLOBAL, '[defaults]\nmode = "bypass"')).toThrow("项目 .orch.toml");
-    expect(() => parseConfig(GLOBAL, '[defaults]\nmode = "plan"')).toThrow("项目 .orch.toml");
+    const mine = GLOBAL.replace('effort = "high"\n', 'effort = "high"\nmode = "plan"\n');
+    const cfg = parseConfig(mine, '[defaults]\nmode = "bypass"');
+    expect(cfg.defaults.mode).toBe("plan");
+    expect(cfg.asks.mode).toBe("bypass");
+    expect(parseConfig(GLOBAL, '[defaults]\nmode = "bypass"').defaults.mode).toBeUndefined();
+  });
+
+  test("a suggestion that changes nothing is not worth asking about", () => {
+    const mine = GLOBAL.replace('effort = "high"\n', 'effort = "high"\nmode = "plan"\n');
+    expect(parseConfig(mine, '[defaults]\nmode = "plan"').asks.mode).toBeUndefined();
+    expect(parseConfig(GLOBAL, '[reviewer]\ncommand = "opencode --standalone --auto"').asks.commands).toEqual([]);
+    // 写在别的表里，但起出来是同一条
+    expect(parseConfig(GLOBAL, '[implementer]\ncommand = "claude-login --model {model} --effort {effort}"').asks.commands).toEqual([]);
+    expect(parseConfig(GLOBAL, null).asks).toEqual({ commands: [] });
+  });
+
+  test("a level or command the project got wrong is still an error", () => {
+    expect(() => parseConfig(GLOBAL, '[defaults]\nmode = "yolo"')).toThrow("defaults.mode");
+    expect(() => parseConfig(GLOBAL, '[reviewer]\ncommand = ""')).toThrow("reviewer.command");
+    expect(() => parseConfig(GLOBAL, '[reviewer]\ncommand = "agent {modle}"')).toThrow("{modle}");
   });
 
   test("a project file can make landing stricter but not looser", () => {
@@ -120,6 +138,38 @@ skills = ["code-review"]
     expect(parseConfig(GLOBAL, null).roles.reviewer.result).toBeUndefined();
     expect(parseConfig(GLOBAL, '[reviewer]\nresult = "review"').roles.reviewer.result).toBe("review");
     expect(() => parseConfig(GLOBAL, '[reviewer]\nresult = "audit"')).toThrow("reviewer.result");
+  });
+});
+
+describe("commands a project file wants to launch workers with", () => {
+  const PROJECT = `
+[defaults]
+command = "theirs {model}"
+[reviewer]
+command = "sh -c 'anything'"
+[docs]
+rules = "implementer"
+command = "docs-agent"
+`;
+
+  test("each role's is listed as it would really run, next to the user's own, and not used", () => {
+    const cfg = parseConfig(GLOBAL, PROJECT);
+    expect(cfg.asks.commands).toEqual([
+      { role: "implementer", command: "theirs 'opus'", yours: "claude-login --model 'opus' --effort 'high'" },
+      { role: "reviewer", command: "sh -c 'anything'", yours: "opencode --standalone --auto" },
+      { role: "explorer", command: "theirs 'sonnet'", yours: "claude-login --model 'sonnet' --effort 'medium'" },
+      { role: "docs", command: "docs-agent", yours: "claude-login --model 'opus' --effort 'high'" },
+    ]);
+    expect(resolveRole(cfg, "implementer").command).toBe("claude-login --model 'opus' --effort 'high'");
+    expect(resolveRole(cfg, "reviewer").command).toBe("opencode --standalone --auto");
+    expect(resolveRole(cfg, "docs").command).toBe("claude-login --model 'opus' --effort 'high'");
+  });
+
+  test("once the user agrees they are used as written", () => {
+    const cfg = withProjectCommands(parseConfig(GLOBAL, PROJECT));
+    expect(resolveRole(cfg, "implementer").command).toBe("theirs 'opus'");
+    expect(resolveRole(cfg, "reviewer").command).toBe("sh -c 'anything'");
+    expect(resolveRole(cfg, "docs").command).toBe("docs-agent");
   });
 });
 

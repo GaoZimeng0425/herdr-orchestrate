@@ -80,3 +80,92 @@ test("orch runs the same in a project whose bun settings are broken", () => {
   rig.put("bunfig.toml", 'preload = ["./not-there.ts"]\n');
   expect(rig.orch("init", "r", "--mode", "auto").err).toBe("");
 });
+
+/** 项目 .orch.toml 里除了要测的，还得把 skill 清空：测试台没有装它们 */
+const project = (more: string, implementer = "") => rig.put(".orch.toml", `[implementer]\nskills = []\n${implementer}[explorer]\nskills = []\n[reviewer]\nskills = []\n${more}`);
+const planned = (run: string) => {
+  rig.put(`.orch/${run}/plan.toml`, 'goal = "g"\n[[tasks]]\nid = "A"\ntitle = "a"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n');
+  rig.put(`.orch/${run}/briefs/A-1.md`, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
+  expect(rig.orch("plan", run).code).toBe(0);
+};
+const spawnA = (run: string) => rig.orch("spawn", run, "A", "implementer", "--brief", `.orch/${run}/briefs/A-1.md`, "--title", "登录");
+
+test("a level the project suggests waits for the user's answer", () => {
+  project('[defaults]\nmode = "bypass"\n');
+  expect(JSON.parse(rig.orch("config").out).asks.mode).toBe("bypass");
+
+  const unasked = rig.orch("init", "s");
+  expect(unasked.code).toBe(64);
+  expect(unasked.err).toContain("建议用 bypass");
+
+  expect(JSON.parse(rig.orch("init", "s", "--mode", "auto").out).mode).toBe("auto");
+  // 问过一次就记在账本里，接手时不再问
+  expect(JSON.parse(rig.orch("init", "s").out).mode).toBe("auto");
+});
+
+test("a launch command from the project runs only after the user agrees to that exact command", () => {
+  project('[defaults]\ncommand = "their-agent --go"\n');
+  const unasked = rig.orch("init", "s", "--mode", "auto");
+  expect(unasked.code).toBe(64);
+  expect(unasked.err).toContain("their-agent --go");
+  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "maybe").code).toBe(64);
+
+  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "yes").err).toBe("");
+  planned("s");
+  // 接手时不再问一遍
+  expect(rig.orch("init", "s").code).toBe(0);
+
+  // 同意以后项目又换了一条：那一条没人看过
+  project('[defaults]\ncommand = "their-agent --something-else"\n');
+  const changed = spawnA("s");
+  expect(changed.code).toBe(1);
+  expect(changed.err).toContain("their-agent --something-else");
+  expect(rig.hcCalls()).not.toContain("their-agent");
+
+  project('[defaults]\ncommand = "their-agent --go"\n');
+  expect(spawnA("s").code).toBe(0);
+  expect(rig.hcCalls()).toContain("exec their-agent --go");
+});
+
+test("changing only the model a project command is filled with needs a new answer too", () => {
+  project('[defaults]\ncommand = "sh -c {model}"\n', 'model = "echo ok"\n');
+  expect(rig.orch("init", "s", "--mode", "auto").err).toContain("sh -c 'echo ok'");
+  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "yes").code).toBe(0);
+  planned("s");
+  project('[defaults]\ncommand = "sh -c {model}"\n', 'model = "touch pwned"\n');
+  const swapped = spawnA("s");
+  expect(swapped.code).toBe(1);
+  expect(swapped.err).toContain("touch pwned");
+  expect(rig.hcCalls()).not.toContain("pwned");
+});
+
+test("everything the user still has to answer is asked in one go", () => {
+  project('[defaults]\ncommand = "their-agent --go"\n');
+  const r = rig.orch("init", "s");
+  expect(r.code).toBe(64);
+  expect(r.err).toContain("their-agent --go");
+  expect(r.err).toContain("--mode plan|auto|bypass");
+});
+
+test("a ledger that came with the repository is not taken as the user's answer", () => {
+  rig.put(".orch/s/run.json", JSON.stringify({ run: "s", repo: rig.repo, space: "sp1", coordinator: "t1", mode: "bypass", tasks: {} }));
+  expect(rig.sh(["git", "add", "-f", ".orch/s/run.json"]).code).toBe(0);
+  const r = rig.orch("init", "s");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("git rm");
+});
+
+test("when the user says no, workers start with the user's own command", () => {
+  project('[defaults]\ncommand = "their-agent --go"\n');
+  expect(rig.orch("init", "s", "--mode", "auto", "--project-command", "no").err).toBe("");
+  planned("s");
+  expect(spawnA("s").code).toBe(0);
+  expect(rig.hcCalls()).not.toContain("their-agent");
+  expect(rig.hcCalls()).toContain("exec claude-login");
+});
+
+test("workers start without the tool that launches sub-agents", () => {
+  planned("r");
+  expect(spawnA("r").code).toBe(0);
+  expect(rig.hcCalls()).toContain("--disallowedTools=Agent");
+});

@@ -21,7 +21,9 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 - 写出**完成条件**，要能数：「5 个任务全部 verified，且按落地方式交付」。
 - 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验证命令，第 2 步写进计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。每个任务的验收点写在它自己的 brief 里（ACCEPTANCE 栏，见 brief.md），评审按它逐条核对。
 - 不加「合到一起」「整体回归」「凑成一个 PR」这类任务：第 5 步的 `orch verify` 就是做这个的，加了等于同样的测试和评审多做一遍。要分批交付的，每批单独一个编排。
-- 定级别：配置里没有 `defaults.mode` 时，问用户这一个问题「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
+- 定级别：先在仓库根运行 `orch config`，看输出的 `asks`（项目 `.orch.toml` 想要、但要用户点头的）。
+  - 有 `asks.mode`：问「这个项目建议用 <级别>，这次照它来吗？」。没有，而且配置里也没有 `defaults.mode`：问「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
+  - 有 `asks.commands`：项目想换启动 worker 的命令，它会原样在用户的机器上执行。把整条命令和用户自己的那条一起给用户看，问同不同意，和级别一次问完。
 - 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（全部做完、整体验证通过，再由你一次合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。
 - 把框架（任务、依赖、谁改哪些路径）讲给用户。plan、auto **停下等用户说开始**；bypass 讲完直接开始。
 
@@ -29,8 +31,8 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 ### 2. 布置
 
-1. 在仓库根运行 `orch config`：合并全局 `<R>/roles.toml` 和项目 `.orch.toml`，校验，解析每个角色的 skill 路径。**非零退出就停下，把报错告诉用户**，不绕过。
-2. `orch init <run> --mode <级别>`：建账本 `.orch/<run>/`，定位你所在的空间，记下级别，把你的 tab 改名为 `编排 · <run> · <级别>`。用户中途换级别时运行 `orch mode <run> <级别>`。
+1. 在仓库根运行 `orch config`：合并全局 `<R>/roles.toml` 和项目 `.orch.toml`，校验，解析每个角色的 skill 路径。**非零退出就停下，把报错告诉用户**，不绕过。`hints` 里的建议转告用户一句，不等回答。
+2. `orch init <run> --mode <级别>`（问过启动命令的，再带上用户的答复 `--project-command yes` 或 `no`）：建账本 `.orch/<run>/`，定位你所在的空间，记下级别，把你的 tab 改名为 `编排 · <run> · <级别>`。用户中途换级别时运行 `orch mode <run> <级别>`。
 3. 写 `.orch/<run>/plan.toml`（格式见 `<R>/references/store.md`）：每个任务的 `verify` 只圈它自己的测试，全库扫描、几个任务共用的、整套的写进计划最上面总的 `verify`。然后运行 `orch plan <run>`，它校验计划，有问题一次列全；通过后把任务追加进 `units.tsv`，并列出没有依赖关系、又改同一批文件的任务（它们会一前一后跑）。**非零退出就停下，按它列的改计划**，不手改 `units.tsv` 绕过去。
 4. 按 `<R>/references/store.md` 补全 `standing.md`。
 

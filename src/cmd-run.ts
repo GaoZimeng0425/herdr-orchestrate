@@ -1,9 +1,11 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Args } from "./args";
+import { answersFor, mustBeOwnLedger } from "./asks";
 import { mainLine } from "./base";
 import { resolveRole, resolveSkills, type Config } from "./config";
 import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, stopLine, unitsText } from "./context";
 import { deciding, limitOf, occupied, startingIn, withStarting } from "./gate";
+import { hintsFor } from "./hints";
 import { LEDGER_HEADER } from "./ledger";
 import { replaceFile, withLock } from "./lock";
 import { landingFor, parseRunMode, pickRunMode } from "./mode";
@@ -35,7 +37,7 @@ export function cmdConfig(): void {
   }));
   const coordinator = resolveSkills(cfg.coordinator.skills, repo, HOME, existsSync);
   const machines = checkMachines(cfg);
-  process.stdout.write(JSON.stringify({ defaults: cfg.defaults, roles, coordinator, machines }, null, 2) + "\n");
+  process.stdout.write(JSON.stringify({ asks: cfg.asks, hints: hintsFor(cfg), defaults: cfg.defaults, roles, coordinator, machines }, null, 2) + "\n");
   const missing = [...Object.values(roles).flatMap((r) => r.required.missing), ...coordinator.missing];
   if (missing.length > 0) throw new Exit(1, `必需的 skill 找不到：${[...new Set(missing)].join(", ")}`);
   const broken = Object.values(machines).flatMap((m) => m.problems);
@@ -74,10 +76,12 @@ export function cmdInit(args: Args): void {
   const repo = repoRoot();
   const cfg = loadConfig(repo);
   const dir = storeDir(repo, runName);
+  mustBeOwnLedger(repo, runName);
   const prev = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : null;
   const picked = runModeArg(() => pickRunMode(opt.mode?.[0], prev?.mode, cfg.defaults.mode));
-  if (!picked) throw new Exit(64, "缺少 --mode plan|auto|bypass：先在定框时问用户选哪一级（见 references/modes.md）");
-  const { mode, source: modeSource } = picked;
+  const projectCommand = answersFor(cfg, picked?.source, opt["project-command"]?.[0], prev?.projectCommand);
+  // 哪儿都没定级别的，上一行已经报错退出了
+  const { mode, source: modeSource } = picked!;
   mkdirSync(`${dir}/briefs`, { recursive: true });
   mkdirSync(`${dir}/results`, { recursive: true });
   const exclude = `${must(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])}/info/exclude`;
@@ -96,7 +100,7 @@ export function cmdInit(args: Args): void {
     const now = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : undefined;
     // 只在建账本时记：再运行 init 时主线可能已经有这轮的代码了。旧账本不补，补了也是错的
     const start = now ? now.start : mainLine(placeFor(cfg, repo, HOME, undefined)).sha;
-    const next: RunState = { ...(start ? { start } : {}), ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now && now.coordinator !== coordinator ? cutOff(now.tasks) : now?.tasks ?? {} };
+    const next: RunState = { ...(start ? { start } : {}), ...(projectCommand ? { projectCommand } : {}), ...(now?.starting ? { starting: now.starting } : {}), ...(now?.final ? { final: now.final } : {}), ...(now?.verifying ? { verifying: now.verifying } : {}), run: runName, repo, space: home.space, coordinator, mode: modeSource === "flag" ? mode : now?.mode ?? mode, planned: now ? now.planned : false, tracked: now ? now.tracked : true, tasks: now && now.coordinator !== coordinator ? cutOff(now.tasks) : now?.tasks ?? {} };
     saveState(next);
     return next;
   });

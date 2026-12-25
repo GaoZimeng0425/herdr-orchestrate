@@ -57,7 +57,27 @@ export interface Machine {
   readonly shell: string;
 }
 
+/**
+ * 项目 .orch.toml 想换的一条启动命令。它会在用户机器上执行，所以要用户看过、同意了才用。
+ * 两条都是占位符填好以后的样子：只看模板的话，项目换个 model 就能换掉真正执行的东西。
+ */
+export interface CommandAsk {
+  readonly role: string;
+  readonly command: string;
+  /** 不同意时用的：用户自己的那条 */
+  readonly yours: string;
+}
+
+/** 项目 .orch.toml 想要、但只有用户能定的。读配置时不生效，由 orch init 带回用户的答复，见 asks.ts。 */
+export interface Asks {
+  readonly mode?: RunMode;
+  readonly commands: readonly CommandAsk[];
+}
+
 export interface Config {
+  readonly asks: Asks;
+  /** 项目写的启动命令，原文：表名（defaults 或角色名）→ 命令。用户同意了才由 withProjectCommands 换上 */
+  readonly projectCommands: Readonly<Record<string, string>>;
   readonly defaults: Defaults;
   readonly roles: Readonly<Record<string, Role>>;
   readonly machines: Readonly<Record<string, Machine>>;
@@ -189,36 +209,78 @@ function parseMachine(t: Table, name: string, fallbackParallel: number): Machine
   };
 }
 
-/**
- * 项目 .orch.toml 跟着代码走，别人克隆下来就带着它：它只能把编排管得更严，不能替用户放宽。
- * 级别和「评审通过就合并」决定的是人参与多少，只能由用户这一侧定（全局 roles.toml、命令行、账本）。
- */
-function checkProjectDefaults(project: Table): void {
-  const d = asTable(project.defaults ?? {}, "defaults");
-  const owner = "只能由用户自己定：写进全局 roles.toml 的 [defaults]";
-  if (d.mode !== undefined) {
-    throw new Error(`配置错误：项目 .orch.toml 里不能写 defaults.mode。编排级别决定哪些事不等用户，${owner}，或 orch init 时带 --mode；要管得严，定框时选 plan`);
+/** 项目 .orch.toml 跟着代码走，别人克隆下来就带着它：自动合并不能由它打开。 */
+function checkProjectLanding(project: Table): void {
+  const { landing } = asTable(project.defaults ?? {}, "defaults");
+  if (landing !== undefined && landing !== "stack") {
+    throw new Error('配置错误：项目 .orch.toml 的 defaults.landing 只能是 "stack"。「full」是评审通过后由协调者合并，只能由用户自己定：写进全局 roles.toml 的 [defaults]，或 auto 级别下用户授权后记进 standing.md');
   }
-  if (d.landing !== undefined && d.landing !== "stack") {
-    throw new Error(`配置错误：项目 .orch.toml 的 defaults.landing 只能是 "stack"。「full」是评审通过后由协调者合并，${owner}，或 auto 级别下用户授权后记进 standing.md`);
-  }
+}
+
+/** 有 command 的表：[defaults] 和各个角色。 */
+const launches = (table: string): boolean => table !== "machines" && table !== "coordinator";
+
+/** 项目写的级别和启动命令拿出来单放，剩下的照常合并。 */
+function withoutAsks(project: Table): Table {
+  return Object.fromEntries(Object.entries(project).map(([name, value]) => {
+    if (!launches(name)) return [name, value];
+    const { command: _, ...rest } = asTable(value, name);
+    const { mode: __, ...others } = rest;
+    return [name, name === "defaults" ? others : rest];
+  }));
+}
+
+const commandsIn = (project: Table): Readonly<Record<string, string>> => Object.fromEntries(Object.keys(project).filter(launches).flatMap((name) => {
+  const t = asTable(project[name], name);
+  return t.command === undefined ? [] : [[name, str(t, "command", name)]];
+}));
+
+/** 项目建议的级别。和用户自己的一样就不算：照不照它都一个结果，不用问。 */
+function modeAsk(project: Table, mine: RunMode | undefined): { readonly mode?: RunMode } {
+  const wanted = asTable(project.defaults ?? {}, "defaults");
+  if (wanted.mode === undefined) return {};
+  const mode = oneOf(wanted, "mode", "defaults", RUN_MODES);
+  return mode === mine ? {} : { mode };
+}
+
+/** 换上项目的启动命令以后，哪些角色起出来的不一样。 */
+function commandAsks(cfg: Config): readonly CommandAsk[] {
+  if (Object.keys(cfg.projectCommands).length === 0) return [];
+  const theirs = withProjectCommands(cfg);
+  return Object.keys(cfg.roles)
+    .map((role) => ({ role, command: resolveRole(theirs, role).command, yours: resolveRole(cfg, role).command }))
+    .filter((a) => a.command !== a.yours);
+}
+
+/** 用户同意了用项目的启动命令。 */
+export function withProjectCommands(cfg: Config): Config {
+  const theirs = cfg.projectCommands;
+  return {
+    ...cfg,
+    defaults: { ...cfg.defaults, command: theirs.defaults ?? cfg.defaults.command },
+    roles: Object.fromEntries(Object.entries(cfg.roles).map(([name, r]) => [name, { ...r, command: theirs[name] ?? r.command }])),
+  };
 }
 
 export function parseConfig(globalText: string, projectText: string | null): Config {
   const project = projectText ? (Bun.TOML.parse(projectText) as Table) : {};
-  checkProjectDefaults(project);
-  const merged = mergeSections(Bun.TOML.parse(globalText) as Table, project);
+  const global = Bun.TOML.parse(globalText) as Table;
+  checkProjectLanding(project);
+  const merged = mergeSections(global, withoutAsks(project));
   const { defaults = {}, coordinator = {}, machines = {}, ...roleTables } = merged;
   const coord = asTable(coordinator, "coordinator");
   checkKeys(coord, COORDINATOR_KEYS, "coordinator");
   const parsedDefaults = parseDefaults(asTable(defaults, "defaults"));
-  return {
+  const cfg: Config = {
+    asks: { ...modeAsk(project, parsedDefaults.mode), commands: [] },
+    projectCommands: commandsIn(project),
     defaults: parsedDefaults,
     machines: Object.fromEntries(Object.entries(asTable(machines, "machines"))
       .map(([name, t]) => [name, parseMachine(asTable(t, `machines.${name}`), name, parsedDefaults.max_parallel)])),
     roles: Object.fromEntries(Object.entries(roleTables).map(([name, t]) => [name, parseRole(asTable(t, name), name)])),
     coordinator: { skills: strList(coord, "skills", "coordinator"), optional_skills: strList(coord, "optional_skills", "coordinator") },
   };
+  return { ...cfg, asks: { ...cfg.asks, commands: commandAsks(cfg) } };
 }
 
 // 值会经 zsh -lic 执行，所以带上单引号：sonnet[1m] 不加引号会被当成通配符

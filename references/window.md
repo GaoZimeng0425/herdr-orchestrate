@@ -45,6 +45,7 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 - **3**：90 秒内没就绪，或者 hc 没确认送达。先 `hc read <地址>` 看清楚，不要盲目重发。
 - **1 / 64**：配置、参数或 git 出错，看报错修。认不得的参数、缺值的选项、多出来的词都是 64，命令什么也没做。按计划拦下来的也是 1，报错里写了下一步：
   - 编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
+  - 项目 `.orch.toml` 想换启动命令，这一条用户还没看过（没问过，或者问过以后项目又改了）：把报错里的整条命令给用户看，再照提示运行 `orch init <run> --project-command yes`（或 `no`），然后重新起。`orch wait` 自动起评审时被这一条拦下的，以后不会自己补，也要你用 `orch spawn` 起。
   - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
   - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研）不受这一道拦。
   - 那台的名额满了（`max_parallel`）：报错里列了占着的任务，等其中一个到 verified。名额对新编排生效，旧账本（升级前建的）照旧自己数。

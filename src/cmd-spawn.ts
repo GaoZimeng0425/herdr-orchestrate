@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { Args } from "./args";
+import { launchConfig } from "./asks";
 import { autoReviewed } from "./auto-review";
 import { branchFrom, dropBranch, missingFrom, partsFor, reviewBase, type Part } from "./base";
 import { acceptanceItems } from "./brief";
@@ -147,10 +148,10 @@ function prepare(args: Args, phase: "spawn" | "deliver") {
   const { pos, opt, bool } = args;
   const [runName, task, roleName] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "role")];
   const repo = repoRoot();
-  const cfg = loadConfig(repo);
+  const state = loadState(repo, runName);
+  const cfg = phase === "spawn" ? launchConfig(repo, state) : loadConfig(repo);
   // --model / --effort 只换这一个 worker（比如修复打转后给接手的升一档），不改配置文件
   const role = resolveRole(cfg, roleName, { model: opt.model?.[0], effort: opt.effort?.[0] === undefined ? undefined : parseEffort(opt.effort[0]) });
-  const state = loadState(repo, runName);
   const prevTask = state.tasks[task];
   // 补发跟着要补的那个 worker；新起的默认跟着实现者的机器：分支在那台，评审和修复都要用它。
   // 旧账本的 terminal 是手工填的，不靠它，照旧跟着上一个 worker
