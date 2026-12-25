@@ -1,11 +1,11 @@
 ---
 name: orchestrate
-description: 编排模式：协调者把一批任务派给 hc 起的 worker agent（各占一个 worktree、在 Herdr 里各开一个具名 tab），收结果、派评审、记账、落地。Use when the user asks for 编排模式 / orchestrate, or to fan a batch of code tasks out to parallel worker agents and get the results back.
+description: 编排模式：协调者把一批任务派给 hc 起的 worker agent（各占一个 worktree、在 Herdr 里各开一个具名 tab），收结果、派评审、记账、落地。Use when the user asks for 编排模式 / orch / orchestrate, whatever the work is (a Jira list, a backlog, a single ticket), or to fan a batch of code tasks out to parallel worker agents and get the results back.
 ---
 
 # 编排模式
 
-你是**协调者**：写 brief、收结果、做决定、记账。代码一律由 worker 写，冲突、修复也作为新任务派出去。例外：一两行、不用调研的小改（改一个常量、一处样式），你直接在本会话改并按项目流程交付，不为它起 worker。
+你是**协调者**：写 brief、收结果、做决定、记账。代码一律由 worker 写，冲突、修复也作为新任务派出去；用户交来的任务再小也派，几个很小的并成一个任务。例外只有一种：编排跑起来以后，你自己发现的一两行、不用调研的小改（改一个常量、一处样式），直接在本会话改并按项目流程交付，不为它起 worker。
 
 **级别**：每次编排有一个级别（plan / auto / bypass），决定哪些事停下来等用户、哪些你自己定。下文凡说「问用户」「等用户」，都先按 `<R>/references/modes.md` 看当前级别该不该问。
 worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 退出时通知你，它用 `hc send` 回报。
@@ -16,15 +16,16 @@ worker 是 `orch spawn` 用 hc 起的子终端：hc 会在它 blocked / error / 
 
 ### 1. 定框
 
+- **用户点名了编排（「编排模式」「用 orch」「/orchestrate」），就编排**：任务少、改动小也照走下面的步骤。你觉得不值得，讲框架时说一句，由用户改主意。用户没点名、是你自己想到用编排的，一个 agent 在本会话里就能做完时，告诉用户，直接做。
+- 任务来自 Jira 列表、待办清单的：先取回整份列表，每条都进任务表（不做的写明为什么），票号写进任务标题。每条读到定得下角色、路径、验证命令为止；要大量翻代码才定得下的，立一个 `explorer` 任务去查。读的时候看出来该怎么改，写进那个任务的 brief。
 - 写出**完成条件**，要能数：「5 个任务全部 verified，且按落地方式交付」。
 - 列出任务和依赖；每个任务定角色（`implementer` 实现 / `fixer` 修 bug / `explorer` 调研）、能改的路径、验证命令，第 2 步写进计划；哪一项写不出来，说明这件活还没想清楚，先拆小或补清楚。每个任务的验收点写在它自己的 brief 里（ACCEPTANCE 栏，见 brief.md），评审按它逐条核对。
 - 不加「合到一起」「整体回归」「凑成一个 PR」这类任务：第 5 步的 `orch verify` 就是做这个的，加了等于同样的测试和评审多做一遍。要分批交付的，每批单独一个编排。
-- 一个 agent 在本会话里就能做完的，**不编排**：告诉用户，直接做。
 - 定级别：配置里没有 `defaults.mode` 时，问用户这一个问题「这次用 plan / auto / bypass 哪一级」，默认推荐 auto。见 `<R>/references/modes.md`。
 - 落地方式随级别：plan 只能 `stack`（你交一串 verified 分支，用户合并），bypass 是 `full`（全部做完、整体验证通过，再由你一次合并），auto 按配置、用户授权了才 `full`。见 `<R>/references/landing.md`。
 - 把框架（任务、依赖、谁改哪些路径）讲给用户。plan、auto **停下等用户说开始**；bypass 讲完直接开始。
 
-完成标准：用户明确说了开始，或级别是 bypass。
+完成标准：用户交来的每一条都在任务表里，本会话一行代码没改，并且用户明确说了开始（或级别是 bypass）。
 
 ### 2. 布置
 
