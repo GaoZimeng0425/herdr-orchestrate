@@ -211,6 +211,31 @@ test("someone who already stopped to ask is not told to stop again, only what wa
   expect(settle().out).toContain("orch tell r A implementer");
 });
 
+test("nobody is sent off to follow a file that was never committed", () => {
+  setup();
+  design({ A: "照 plan/怎么做.md 的「标签」一节", B: "读同一张表" });
+  settle();
+  rig.put("plan/怎么做.md", "标签存在笔记里\n");
+  const blind = spawn("A");
+  expect(blind.code).toBe(1);
+  expect(blind.err).toContain("还没提交");
+  expect(blind.err).toContain("plan/");
+  expect(rig.unit("A")?.state).toBe("ready");
+  // 没提到的不拦；在仓库根目录里干活的看得到，也不拦
+  expect(spawn("B").err).toBe("");
+  expect(spawn("A", "explorer").err).toBe("");
+
+  expect(spawn("A", "implementer", "--allow-uncommitted").err).toBe("");
+  // brief 里提到的也算
+  rig.put(BRIEF, "GOAL 照 plan/怎么做.md 做\nACCEPTANCE\n- 按钮变灰\n");
+  rig.orch("mark", "r", "B", "abandoned");
+  rig.orch("mark", "r", "B", "ready");
+  expect(spawn("B").err).toContain("plan/");
+  rig.sh(["git", "add", "plan"]);
+  rig.sh(["git", "commit", "-q", "-m", "plan"]);
+  expect(spawn("B").err).toBe("");
+});
+
 test("a task added later needs its own line in the design", () => {
   setup();
   design({ A: "会话存数据库", B: "读同一张表" });

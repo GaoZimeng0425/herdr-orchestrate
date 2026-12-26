@@ -25,6 +25,7 @@ import { mustNotDisturb, sharedDir } from "./shared-dir";
 import { snapshotAt } from "./snapshot";
 import { currentWorkers, loadState, storeDir, updateState, withWorker, type RunState, type Worker } from "./state";
 import { json, run } from "./sys";
+import { unseenBy } from "./unseen";
 import { finalDirTask, fixStreak } from "./whole";
 import { rename, tabAlive } from "./window";
 
@@ -197,12 +198,25 @@ function mustBeDesigned(p: ReturnType<typeof prepare>): void {
   if (hold) throw new Exit(1, `任务没有发给 ${p.roleName}。${hold}`);
 }
 
+/** 在自己的分支上干活的，brief 和方案里提到的文件都要提交过，它才看得到。 */
+function mustBeCommitted(p: ReturnType<typeof prepare>): void {
+  if (p.role.worktree !== "branch" || p.bool.has("allow-uncommitted")) return;
+  const unseen = unseenBy(p.repo, [readFileSync(p.briefPath, "utf8"), partToFollow(p.state, p.task) ?? ""]);
+  if (unseen.length === 0) return;
+  throw new Exit(1, [
+    `没有起 worker。brief 或技术方案里提到的这些还没提交，它在自己的目录里看不到，或者看到的是旧的：`,
+    ...unseen.map((path) => `  ${path}`),
+    "先提交再起，只提交这几个；里面有用户没说过的改动，先问用户。用不着它看到的，带 --allow-uncommitted",
+  ].join("\n"));
+}
+
 export function cmdSpawn(args: Args): void {
   const p = prepare(args, "spawn");
   const { state: state0, prevTask, place } = p;
   const stop = stopLine(p.repo, p.runName);
   if (stop && !p.bool.has("despite-stop")) throw new Exit(1, `standing.md 顶上写着「${stop}」，不起新的 worker。原因修好了就删掉那一行；这个 worker 就是派去修这个原因的，带 --despite-stop`);
   mustBeDesigned(p);
+  mustBeCommitted(p);
   // 评审轮数到上限就不再起：继续修下去只是烧钱，改成由协调者逐条裁定（见 references/failure.md 的修复循环）
   const sameRole = prevTask?.workers.filter((w) => w.role === p.roleName).length ?? 0;
   const whole = p.task === FINAL && state0.final !== undefined;

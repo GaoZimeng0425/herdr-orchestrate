@@ -302,11 +302,20 @@ button{font:inherit;color:inherit;cursor:pointer}
   <p><b>大问题</b>，占一条就算：加新依赖，或者放着现成的库不用、自己写一大块；改数据怎么存、改接口；一次改动好几个模块的结构；推翻你以前定过的；做完以后很难改回来。</p>
   <h3>怎么定</h3>
   <ol>
-    <li>协调者派一个<b>架构师</b>，只读代码，看的是整批任务，不是其中一个。它给出两三个方向，各写好处、代价、以后改主意有多难。整批都是小改时不派。</li>
+    <li>协调者派一个<b>架构师</b>，只读代码，看的是整批任务，不是其中一个。它给出两三个方向，各写好处、代价、以后改主意有多难。整批都是小改，或者方案你早就定好了，就不派。</li>
     <li>协调者拿着它一轮一轮问你：先定整体方向，再定难的那几个任务。每题都带推荐答案。事实由它们去查，你只做选择。</li>
     <li>定好的写进 <code>design.md</code>：选了什么、没选什么、为什么、每个任务照着怎么做。</li>
     <li>实现者收到自己要照做的那一节，评审者拿同一份核对。</li>
   </ol>
+  <h3>项目里已经有写好的规格或方案</h3>
+  <p>什么格式、放在哪都行。编排只接手写代码这一段，前后照你项目自己的流程：</p>
+  <ul>
+    <li>你定过的直接用：不派架构师，不重问，只问里面没写到的大问题。</li>
+    <li>这些文件开工前先提交：worker 在自己的目录里干活，只看得到提交过的。忘了提交，<code>orch</code> 会拦下来。</li>
+    <li>大家共用的打勾清单、更新记录，只由最后一个任务改，免得互相冲突。</li>
+    <li>归档、更新文档这些收尾也是任务，做完再整体验证。协调者从你项目的 <code>AGENTS.md</code> 或 <code>CLAUDE.md</code> 里看该怎么收尾，所以要写在那里。</li>
+  </ul>
+  <h3>没定好会怎样</h3>
   <p>方案没定，<code>orch</code> 不让会改代码的 worker 起来，评审也等着。定了以后又改过，也要重新定一次，它会列出该告诉谁。</p>
   <p>做到一半发现方案走不通，或者冒出新的大问题，只停那一个任务来问你，bypass 也一样。别的任务照常做。</p>
   <div class="note"><p>早先有一个任务，实现者自己写了两千多行图片解析，后来换成现成的库返工。动手之前问一句「用库还是自己写」，就省下了。</p></div>
@@ -423,6 +432,7 @@ skills = ["ub-mode", "typescript-best-practices"]   # 列表是整个替换，�
     <tr><td>有哪些命令</td><td><code>src/cli.ts</code></td></tr>
     <tr><td>一个任务能不能起</td><td><code>src/gate.ts</code>，依赖和文件重叠在 <code>src/plan.ts</code></td></tr>
     <tr><td>技术方案定没定、谁该照哪一节做</td><td><code>src/design.ts</code>、<code>src/cmd-design.ts</code></td></tr>
+    <tr><td>提到的文件提交了没有</td><td><code>src/unseen.ts</code></td></tr>
     <tr><td>起一个 worker 的全过程</td><td><code>src/cmd-spawn.ts</code>，发出去的第一条消息在 <code>src/message.ts</code></td></tr>
     <tr><td>怎么等、怎么自动起评审</td><td><code>src/cmd-wait.ts</code>、<code>src/auto-review.ts</code></td></tr>
     <tr><td>评审用哪个目录</td><td><code>src/shared-dir.ts</code></td></tr>

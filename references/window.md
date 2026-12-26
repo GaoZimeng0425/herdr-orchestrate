@@ -3,7 +3,7 @@
 ## 起 worker
 
 ```sh
-orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--allow-overlap] [--retry]
+orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --title <任务短名> [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--allow-overlap] [--retry] [--allow-uncommitted]
 ```
 
 它按配置做完这些事：建 worktree（`branch` 角色在任务分支上；评审直接用实现者的目录，那个目录用不了时才按 `--sha` 单独检出；评审必须给 `--sha` 和 `--task-brief`）→ 用该角色的 `command` 起 hc 子终端，打上 `orch.*` 标签 → 第一次起这个任务时在你的空间新开 tab，之后同一任务的 worker 都进这个 tab 分屏 → 改好 tab 和 pane 名 → 等它就绪 → 把「守则 + skill 路径 + brief + 它要照做的那一节技术方案 + 结果文件位置 + standing.md」作为第一条消息发过去（评审的还带上任务 brief 里切出来的验收点）。
@@ -47,6 +47,7 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
   - 项目 `.orch.toml` 想换启动命令，这一条用户还没看过（没问过，或者问过以后项目又改了）：把报错里的整条命令给用户看，再照提示运行 `orch init <run> --project-command yes`（或 `no`），然后重新起。`orch wait` 自动起评审时被这一条拦下的，以后不会自己补，也要你用 `orch spawn` 起。
   - 技术方案还没定、定了以后又改过、这个任务在 `design.md` 里没有或者写着「待定」：照 design.md 定好，运行 `orch design <run>`，再来起。只拦会改代码的角色。
+  - brief 或这个任务的方案里提到的文件还没提交：worker 在自己的目录里看不到它，或者看到的是旧的。报错里列了是哪几个，只提交这几个，再来起；里面有用户没说过的改动，先问用户。用不着它看到的，带 `--allow-uncommitted`。写绝对路径的不拦。
   - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
   - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研、架构）不受这一道拦。
   - 那台的名额满了（`max_parallel`）：报错里列了占着的任务，等其中一个到 verified。名额对新编排生效，旧账本（升级前建的）照旧自己数。

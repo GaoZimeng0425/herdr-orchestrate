@@ -24,10 +24,11 @@ const USAGE = `orch：编排模式的固定步骤
   orch design <run>                             技术方案定好了：校验 .orch/<run>/design.md，记下是哪一版，列出方案变了要告诉谁；
                                                 没定、或者定了以后又改过，会改代码的 worker 都起不来
   orch ready <run>                              各状态有几个任务、现在能起哪些、哪些在等谁（依赖没到 verified，或在跑的任务在改同一批文件）
-  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>] [--allow-overlap] [--retry] [--despite-stop]
+  orch spawn <run> <task> <role> --brief <文件> [--title <短名>] [--base <ref>] [--sha <sha>] [--task-brief <任务 brief>] [--skill <名>]... [--on <机器>] [--model <名>] [--effort <档>] [--allow-overlap] [--retry] [--despite-stop] [--allow-uncommitted]
                                                 建 worktree、起 worker、命名、等就绪、发任务；--model / --effort 只换这一个 worker；
                                                 result = "review" 的角色必须带 --sha 和 --task-brief：任务 brief 的验收点由 orch 抽出来附给 worker；
                                                 按计划拦：依赖没到 verified、或在跑的任务在改同一批文件就不起（后者只拦会改文件的角色，带 --allow-overlap 放行）；
+                                                brief 或方案里提到的文件还没提交，在自己分支上干活的就不起（它看不到；带 --allow-uncommitted 放行）；
                                                 那台在途的任务到了 max_parallel 就不起新的（已经在途的任务起评审、换人修不受影响）；
                                                 失败到了 max_attempts、或任务已经记成 failed / abandoned 就不起；评审轮数到了 max_review_rounds 就拒绝再起；
                                                 第一次建分支时接在依赖的、改同一批文件又先做完的任务后面，合不拢就不起；--base 是你自己定起点；
@@ -70,7 +71,7 @@ const COMMANDS: Record<string, { readonly run: (args: Args) => void; readonly sp
   plan: { run: cmdPlan, spec: { pos: 1 } },
   design: { run: cmdDesign, spec: { pos: 1 } },
   ready: { run: cmdReady, spec: { pos: 1 } },
-  spawn: { run: cmdSpawn, spec: { pos: 3, opts: ["brief", "title", "base", "sha", "task-brief", "skill", "on", "model", "effort"], bools: ["allow-overlap", "retry", "despite-stop"] } },
+  spawn: { run: cmdSpawn, spec: { pos: 3, opts: ["brief", "title", "base", "sha", "task-brief", "skill", "on", "model", "effort"], bools: ["allow-overlap", "retry", "despite-stop", "allow-uncommitted"] } },
   deliver: { run: cmdDeliver, spec: { pos: 3, opts: ["brief", "skill", "on"] } },
   stage: { run: cmdStage, spec: { pos: 3 } },
   result: { run: cmdResult, spec: { pos: 3 } },
