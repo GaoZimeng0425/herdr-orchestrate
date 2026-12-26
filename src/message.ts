@@ -15,7 +15,7 @@ export interface MessageParts {
   /** 评审：协调者在这个任务上定过的事，文件（已经写明怎么读）或一行话 */
   readonly decisions?: readonly string[];
   /** 实现者：最后那遍 verify 用哪条 orch 命令跑，最多跑几分钟。见 checks.ts */
-  readonly check?: { readonly command: string; readonly verify: string; readonly minutes: number };
+  readonly check?: { readonly command: string; readonly verify: string; readonly minutes: number; /** 目录是它自己建的 */ readonly own?: boolean };
   /** 评审：orch 在被评的提交上跑过什么、过没过 */
   readonly ran?: readonly string[];
   /** 成功了不用发消息，见 state.ts 的 Worker.quiet */
@@ -64,8 +64,8 @@ const designNote = (d: NonNullable<MessageParts["design"]>): string => [
 
 const checkNote = (c: NonNullable<MessageParts["check"]>): string => [
   "## 最后验证",
-  `改动全部提交以后运行：\n${c.command}`,
-  `它在你的目录里跑 \`${c.verify}\`，记下提交号、过没过和输出；过了，评审者就不用在同一个提交上再跑一遍。最多跑 ${c.minutes} 分钟，运行它的工具时限给够，不够就放后台跑。`,
+  `改动全部提交以后${c.own ? "，在你自己建的 worktree 里" : ""}运行：\n${c.command}`,
+  `它在你的目录里跑 \`${c.verify}\`，记下提交号、过没过和输出；过了，评审者就不用在同一个提交上再跑一遍。最多跑 ${c.minutes} 分钟，运行它的工具时限给够，不够就放后台跑。中途断了，再运行一次同一条命令：还在跑的它接着等，不会另跑一份。${c.own ? "没建 worktree、直接在仓库根目录里改的用不了它，照 VERIFY 自己跑。" : ""}`,
 ].join("\n");
 
 const ranNote = (xs: readonly string[]): string => ["## 已经跑过的", "orch 在你要评的这个提交上跑的，是程序的记录，不是实现者的自述：", ...xs.map((x) => `- ${x}`)].join("\n");

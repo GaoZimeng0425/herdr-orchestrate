@@ -11,11 +11,12 @@ import { acceptanceItems } from "./brief";
 import { designPath, partToFollow } from "./design";
 import { fill } from "./naming";
 import { DONE_STATES, FINAL, parseUnits, type Plan, type PlanTask, type Unit } from "./plan";
+import { startOf } from "./proc";
 import { mustAt, placeFor, runAt, type Place } from "./remote";
 import { mustNotDisturb } from "./shared-dir";
 import { contentAt, snapshotAt } from "./snapshot";
 import { loadState, storeDir, updateState, type FinalState, type RunState, type Worker } from "./state";
-import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, landedWhole, mainApart, notRerun, reviewOf, same, startOf, strayTasks, verifyingIn, wholeOf } from "./whole";
+import { commandsOf, doneTasks, finalPlaces, fixHint, foreignIn, goalLines, goalsHold, inputsOf, landedWhole, mainApart, notRerun, reviewOf, same, strayTasks, verifyingIn, wholeOf } from "./whole";
 
 // 整体验证：每个任务是在自己的分支上单独验过的，合在一起能不能用，要合起来再验一次。
 // 分两步：合好以后跑计划里总的 verify（没写就跑每个任务的）；都过了，起一个评审者逐条核对计划里的整体验收标准。

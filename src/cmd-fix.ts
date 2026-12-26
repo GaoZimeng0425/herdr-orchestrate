@@ -75,7 +75,7 @@ function fixText(task: string, dir: string, w: Worker, sources: readonly Source[
     ...(sources.length > 0 ? [sources.map((x) => `${x.role} 评的是提交 ${x.sha}，结果文件 ${dir}/results/${x.file}`).join("\n")] : []),
     ...(items.length > 0 ? [`## 要修的\n\n${items.map((x, i) => `${i + 1}. ${x}`).join("\n")}`] : []),
     ...(note ? [`## 协调者补充（和上面不一致的，以这里为准）\n\n${note}`] : []),
-    `## 怎么验\n\n${verify ? `${verify}\n\n` : ""}${check ? `改动全部提交以后，用这条命令跑它：\n${check}\n\n` : ""}每一条都要有跑过的命令和输出，写进结果文件的 evidence。`,
+    `## 怎么验\n\n${verify ? `${verify}\n\n` : ""}${check ? `改动全部提交以后，${w.mode === "none" ? "在你自己建的 worktree 里" : ""}用这条命令跑它：\n${check}\n\n` : ""}每一条都要有跑过的命令和输出，写进结果文件的 evidence。`,
     `## 做完\n\n只改上面这些，提交在当前分支，不 push。先更新你的结果文件（你的 REPORT 段写的那个；${w.address} 的是 ${dir}/results/${resultName(task, w.role, w.attempt)}，换了人接手的不要写到它里面），${w.quiet ? "写好就停下，成功了不用发消息" : `再运行 hc send ${reply} "${task} done: <一句话结论>"`}。`,
     standingPart(dir),
   ].join("\n\n") + "\n";

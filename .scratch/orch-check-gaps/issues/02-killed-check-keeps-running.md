@@ -1,6 +1,6 @@
 # 02: `orch check` 被杀以后，测试还在后台跑，再运行一次就有两份
 
-Status: needs-triage
+Status: done
 Blocked by: None
 
 - 现象：`orch check` 跑到一半被杀（比如 worker 的命令工具超时），再运行一次，两份 verify 在同一个目录里同时跑，第一份的结果也没记进账本。同时运行两次也一样，而且两份写进同一个日志文件。

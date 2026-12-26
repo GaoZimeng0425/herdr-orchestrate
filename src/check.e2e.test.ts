@@ -22,6 +22,7 @@ function setup(verify: string, mode = "auto"): void {
   expect(rig.orch("spawn", "r", "A", "implementer", "--brief", BRIEF, "--title", "登录").err).toBe("");
 }
 const dir = () => `${rig.root}/repo-A`;
+const dir2 = () => `${rig.root}/repo-A2`;
 const count = () => rig.sh(["sh", "-c", `cat '${rig.root}/count' 2>/dev/null | wc -l`]).out.trim();
 function commit(): string {
   rig.sh(["sh", "-c", "echo x >> a.txt && git add a.txt && git commit -q -m v"], dir());
@@ -30,8 +31,8 @@ function commit(): string {
 /** 像 worker 那样：带着标记，在自己的目录里跑 */
 const check = () => rig.sh(["env", "ORCH_WORKER=1", rig.orchPath, "check", "r", "A", "--repo", rig.repo], dir());
 /** 交结果，等评审自动起来，返回发给评审者的话 */
-function review(sha: string): string {
-  rig.put(".orch/r/results/A-implementer-1.json", JSON.stringify({ task: "A", role: "implementer", outcome: "succeeded", head_sha: sha }));
+function review(sha: string, branch = ""): string {
+  rig.put(".orch/r/results/A-implementer-1.json", JSON.stringify({ task: "A", role: "implementer", outcome: "succeeded", head_sha: sha, branch }));
   const before = rig.hcCalls().length;
   expect(rig.orch("wait", "r", "--timeout", "20").out).toContain("自动起了评审");
   return rig.hcCalls().slice(before);
@@ -112,13 +113,51 @@ test("nothing is run in the directory while somebody reviews in it", () => {
   expect(count()).toBe("0");
 });
 
-test("a worker without a directory of its own checks by hand", () => {
-  rig.put(".orch.toml", '[implementer]\nskills = []\nworktree = "none"\n[reviewer]\nskills = []\n[explorer]\nskills = []\n');
-  setup("true");
-  expect(rig.hcCalls()).not.toContain("check r A");
-  const r = rig.orch("check", "r", "A");
-  expect(r.code).toBe(1);
+/** 项目要求 worker 用自己的命令建目录 */
+const OWN = '[implementer]\nskills = []\nworktree = "none"\n[reviewer]\nskills = []\n[explorer]\nskills = []\n';
+
+test("a worker that makes its own worktree checks in there, and the reviewer does not run it again", () => {
+  rig.put(".orch.toml", OWN);
+  setup(`echo x >> '${rig.root}/count'`);
+  expect(rig.hcCalls()).toMatch(/自己建的 worktree 里运行：\n.*check r A/);
+  rig.sh(["git", "worktree", "add", "-q", "-b", "mine", dir()]);
+  const sha = commit();
+  expect(check().err).toBe("");
+  expect(check().out).toContain("不重跑");
+  expect(count()).toBe("1");
+  expect(review(sha, "mine")).toContain("过了，不用重跑");
+});
+
+test("a worker in the user's own checkout, or in another repository, checks by hand", () => {
+  rig.put(".orch.toml", OWN);
+  setup(`echo x >> '${rig.root}/count'`);
+  const other = `${rig.root}/other`;
+  rig.sh(["git", "init", "-q", other]);
+  rig.sh(["git", "commit", "-q", "--allow-empty", "-m", "init"], other);
+  [rig.repo, other, rig.root].forEach((at) => {
+    const r = rig.sh([rig.orchPath, "check", "r", "A", "--repo", rig.repo], at);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("evidence");
+  });
+  expect(count()).toBe("0");
+});
+
+test("the user's own checkout is not taken for the worker's when the run lives in a worktree", () => {
+  rig.put(".orch.toml", OWN);
+  setup(`echo x >> '${rig.root}/count'`);
+  const desk = `${rig.root}/desk`;
+  rig.sh(["git", "worktree", "add", "-q", "--detach", desk]);
+  rig.sh(["sh", "-c", `cp -R .orch .orch.toml '${desk}/' && sed 's|"repo": "[^"]*"|"repo": "${desk}"|' .orch/r/run.json > '${desk}/.orch/r/run.json'`]);
+  const r = rig.sh([rig.orchPath, "check", "r", "A", "--repo", desk]);
   expect(r.err).toContain("evidence");
+  expect(count()).toBe("0");
+});
+
+test("somebody who only reads is not told to check", () => {
+  setup("true");
+  const before = rig.hcCalls().length;
+  expect(rig.orch("spawn", "r", "A", "explorer", "--brief", BRIEF).err).toBe("");
+  expect(rig.hcCalls().slice(before)).not.toContain("check r A");
 });
 
 test("a test that comes and goes is handed over to be dealt with now, not at the end", () => {
@@ -137,4 +176,133 @@ test("a fix is checked the same way", () => {
   rig.orch("result", "r", "A", "reviewer");
   expect(rig.orch("fix", "r", "A").err).toBe("");
   expect(rig.store("briefs/A-fix1.md")).toContain(`check r A --repo '${rig.repo}'`);
+});
+
+/** 会一直等到放行的 verify：能趁它在跑的时候做别的事。跑的时候目录里有临时文件，跑完自己收拾；台子拆了也退出 */
+const slow = () => `echo $$ >> '${rig.root}/count'; touch tmp.txt; while [ -d '${rig.root}' ] && [ ! -e '${rig.root}/go' ]; do sleep 0.1; done; rm tmp.txt; echo 全绿`;
+const letGo = () => rig.sh(["touch", `${rig.root}/go`]);
+/** 放在后台跑的 orch check */
+function start() {
+  const p = Bun.spawn([rig.orchPath, "check", "r", "A", "--repo", rig.repo], { cwd: dir(), env: { ...rig.env, ORCH_WORKER: "1" }, stdout: "pipe", stderr: "pipe" });
+  return { kill: async () => { p.kill(9); await p.exited; }, end: async () => ({ code: await p.exited, out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text() }) };
+}
+async function until(ok: () => boolean): Promise<void> {
+  for (let i = 0; !ok(); i++) {
+    if (i > 200) throw new Error("等了 20 秒没等到");
+    await Bun.sleep(100);
+  }
+}
+const recorded = () => (JSON.parse(rig.store("run.json")) as { tasks: Record<string, { checks?: { sha: string; log: string; passed: boolean }[] }> }).tasks.A?.checks ?? [];
+
+test("a check that was cut off is picked up again, not run a second time next to the first", async () => {
+  setup(slow());
+  const sha = commit();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  const second = start();
+  await Bun.sleep(1500);
+  expect(count()).toBe("1");
+  letGo();
+  const r = await second.end();
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(recorded()).toMatchObject([{ sha, passed: true }]);
+  expect(rig.sh(["cat", recorded()[0]!.log]).out).toBe("全绿\n");
+});
+
+test("one that finished with nobody waiting still counts", async () => {
+  setup(slow());
+  const sha = commit();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  letGo();
+  await until(() => rig.store("results/A-check-1.log").includes("全绿"));
+  await Bun.sleep(500);
+  expect(check().code).toBe(0);
+  expect(count()).toBe("1");
+  expect(recorded()).toMatchObject([{ sha, passed: true }]);
+});
+
+test("two at once share one run", async () => {
+  setup(slow());
+  commit();
+  const both = [start(), start()];
+  await until(() => count() === "1");
+  await Bun.sleep(1500);
+  letGo();
+  expect((await Promise.all(both.map((p) => p.end()))).map((r) => r.code)).toEqual([0, 0]);
+  expect(count()).toBe("1");
+  expect(recorded().length).toBe(1);
+});
+
+test("a new commit stops the check that is still running on the old one", async () => {
+  setup(slow());
+  commit();
+  const old = start();
+  await until(() => count() === "1");
+  const pid = rig.sh(["cat", `${rig.root}/count`]).out.trim();
+  rig.sh(["rm", "tmp.txt"], dir());
+  const sha = commit();
+  const next = start();
+  await until(() => count() === "2");
+  expect(rig.sh(["kill", "-0", pid]).code).not.toBe(0);
+  letGo();
+  expect((await next.end()).code).toBe(0);
+  expect((await old.end()).code).toBe(1);
+  expect(recorded()).toMatchObject([{ sha, passed: true }]);
+  // 各写各的日志：旧的那份停在一半，没有被接着写
+  expect(recorded()[0]!.log).toEndWith("A-check-2.log");
+  expect(rig.store("results/A-check-1.log")).toBe("");
+});
+
+test("one that was killed together with its tests is run again", async () => {
+  setup(slow());
+  const sha = commit();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  rig.sh(["pkill", "-9", "-f", `limited.ts.*${rig.root}`]);
+  rig.sh(["kill", "-9", rig.sh(["cat", `${rig.root}/count`]).out.trim()]);
+  rig.sh(["rm", "tmp.txt"], dir());
+  letGo();
+  expect(check().code).toBe(0);
+  expect(count()).toBe("2");
+  expect(recorded()).toMatchObject([{ sha, passed: true }]);
+});
+
+test("a worker that moved to another worktree does not wait for the one it left", async () => {
+  rig.put(".orch.toml", OWN);
+  setup(slow());
+  rig.sh(["git", "worktree", "add", "-q", "-b", "mine", dir()]);
+  const sha = commit();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  rig.sh(["git", "worktree", "remove", "--force", dir()]);
+  rig.sh(["git", "worktree", "add", "-q", dir2(), "mine"]);
+  letGo();
+  const r = rig.sh(["env", "ORCH_WORKER=1", rig.orchPath, "check", "r", "A", "--repo", rig.repo], dir2());
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(recorded()).toMatchObject([{ sha, passed: true }]);
+});
+
+test("one that ran on files changed in the meantime does not count, even when they were put back", async () => {
+  setup(`echo x >> '${rig.root}/count'; while [ -d '${rig.root}' ] && [ ! -e '${rig.root}/go' ]; do sleep 0.1; done; grep -q good a.txt && echo 完`);
+  commit();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  rig.sh(["sh", "-c", "echo good > a.txt"], dir());
+  letGo();
+  await until(() => rig.store("results/A-check-1.log").includes("完"));
+  await Bun.sleep(500);
+  rig.sh(["git", "restore", "a.txt"], dir());
+  const r = check();
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("a.txt");
+  expect(recorded()).toEqual([]);
+  expect(check().err).toContain("没过");
 });

@@ -214,7 +214,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 <pre>orch result: 评审结果不合格，不能拿它裁定（login-reviewer-1.json）：
 - coverage 缺第 1 条（任务 brief 共 2 条验收点，一条不能漏）
 让它补全，不用重评：orch tell fav login reviewer --note …/login-reviewer-1-problems.md</pre>
-  <p>验证命令不用跑两遍：实现者最后那遍交给 <code>orch check</code> 跑，程序记下是哪个提交、过没过、输出在哪，评审者看这份记录。先红后绿的，红的那几次也记着，盖不住。没有记录的，评审者自己跑。</p>
+  <p>验证命令不用跑两遍：实现者最后那遍交给 <code>orch check</code> 跑，程序记下是哪个提交、过没过、输出在哪，评审者看这份记录。先红后绿的，红的那几次也记着，盖不住。跑到一半断了也不要紧，再运行一次就接着等，不会两份一起跑。没有记录的，评审者自己跑。</p>
   <p>协调者定过的事也会交给后来的评审者。你说过「这条不用修」，下一轮就不会再报一遍。</p>
   <p>早期有一轮编排的数据：22 次评审里，12 次查出了会出错的问题。所以评审这一步不省。</p>
 

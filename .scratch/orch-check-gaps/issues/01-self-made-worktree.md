@@ -1,6 +1,6 @@
 # 01: 自己建 worktree 的项目用不了 `orch check`
 
-Status: needs-triage
+Status: done
 Blocked by: None
 
 - 现象：`.orch.toml` 里把实现者设成 `worktree = "none"`（项目要求用自己的命令建目录）时，发给 worker 的话里没有 `orch check`，手动运行也被拒绝。评审者照旧在同一个提交上再跑一遍。

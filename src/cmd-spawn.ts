@@ -87,7 +87,7 @@ function waitReady(s: RunState, task: string, w: Worker, briefPath: string): voi
 function lastCheck(s: RunState, task: string, w: Worker, minutes: number): MessageParts["check"] {
   const verify = s.planned && !w.sha ? loadPlan(s.repo, s.run).tasks.find((t) => t.id === task)?.verify ?? "" : "";
   const command = checkCommand(s, task, w, verify);
-  return command ? { command, verify, minutes } : undefined;
+  return command ? { command, verify, minutes, own: w.mode === "none" } : undefined;
 }
 
 /** 定好的技术方案里它要照做的那一节。来帮忙的调研不给。 */

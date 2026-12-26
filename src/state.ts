@@ -3,6 +3,7 @@ import type { CommandAnswer } from "./asks";
 import type { DesignState } from "./design";
 import { replaceFile, withLock } from "./lock";
 import type { RunMode } from "./mode";
+import type { Proc } from "./proc";
 
 /** 目录在某一刻的样子，见 snapshot.ts：HEAD 和没提交的改动清单。 */
 export interface Snapshot {
@@ -76,6 +77,11 @@ export interface Check {
   readonly passed: boolean;
 }
 
+/** 正在跑的 orch check：跑命令的那个进程，和它跑的是什么。运行 orch check 的人先被杀了，命令还会接着跑完，再来的照这个接着等。 */
+export interface Checking extends Proc, Omit<Check, "passed"> {
+  readonly dir: string;
+}
+
 export type Decision = { readonly file: string } | { readonly text: string };
 
 export interface TaskState {
@@ -86,6 +92,7 @@ export interface TaskState {
   readonly decisions?: readonly Decision[];
   /** 每次跑都记，没过的也记：同一个提交上先红后绿，评审者要知道 */
   readonly checks?: readonly Check[];
+  readonly checking?: Checking;
   /** 从什么时候起占着名额和文件。撞上了，后来的等先来的：最早的那个总能往前走，不会互相等死 */
   readonly since?: number;
   /** 用户重开过的任务：重开时每个角色起到了第几个。评审轮数、失败都从这之后算 */
@@ -139,7 +146,7 @@ export interface RunState {
   readonly starting?: readonly Start[];
   readonly final?: FinalState;
   /** 正在跑的 orch verify。进程不在了就作废 */
-  readonly verifying?: { readonly pid: number; /** 进程的启动时间：进程号会被别的程序捡去用 */ readonly started: string };
+  readonly verifying?: Proc;
   readonly tasks: Readonly<Record<string, TaskState>>;
 }
 

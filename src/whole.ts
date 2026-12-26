@@ -3,14 +3,13 @@ import { isAncestor, mainLine, reviewed, type Part } from "./base";
 import { acceptanceItems } from "./brief";
 import type { Config } from "./config";
 import { fullShaAt } from "./context";
-import { alive } from "./gate";
 import { lastVerdict } from "./ledger";
 import { fill } from "./naming";
 import { DONE_STATES, FINAL, type Plan, type PlanTask, type Unit } from "./plan";
+import { stillRuns } from "./proc";
 import { runAt, type Place } from "./remote";
 import { contentAt, diffSnapshots, snapshotAt } from "./snapshot";
 import { currentWorkers, type FinalState, type RunState, type Worker } from "./state";
-import { run as sh } from "./sys";
 
 // 整体验证的判断：要合哪些、目录还是不是合出来的样子、验过的还算不算数。只看不改；动手的在 cmd-verify.ts。
 
@@ -148,12 +147,8 @@ export const finalFixHint = (s: RunState, task: string): string | undefined => (
 
 /** 正在跑的 orch verify 的进程号；没有就是空。 */
 export function verifyingIn(s: RunState): number | undefined {
-  if (!s.verifying) return undefined;
-  const { pid, started } = s.verifying;
-  return startOf(pid) === started && alive(pid) ? pid : undefined;
+  return s.verifying && stillRuns(s.verifying) ? s.verifying.pid : undefined;
 }
-/** 进程的启动时间；进程不在了、或者 ps 用不了，就是空的。语言和时区固定住，在哪个终端里查都一样。 */
-export const startOf = (pid: number): string => sh(["env", "LC_ALL=C", "TZ=UTC", "ps", "-o", "lstart=", "-p", String(pid)]).out.trim();
 
 /** 连着几次核对都说要修。代码每变一次就要重新核对，累计次数说明不了什么。 */
 export function fixStreak(s: RunState): number {

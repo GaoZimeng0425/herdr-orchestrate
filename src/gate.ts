@@ -3,6 +3,7 @@ import { Exit, isReview, loadPlan, unitsText } from "./context";
 import { DECIDING, unitRow, type UnitRow } from "./ledger";
 import { withLock } from "./lock";
 import { BUSY_STATES, FINAL, parseUnits, readinessOf, type Plan, type Unit } from "./plan";
+import { alive } from "./proc";
 import { currentWorkers, latestOf, loadState, saveState, storeDir, type RunState, type Start } from "./state";
 
 // 起 worker 的闸门：有没有计划、依赖和文件、并发上限、失败熔断。
@@ -10,15 +11,6 @@ import { currentWorkers, latestOf, loadState, saveState, storeDir, type RunState
 
 /** 占位最多算这么久。平时进程一退出就不算了，这条只防进程号被别的程序捡去用。 */
 const START_TTL_MS = 15 * 60_000;
-
-export function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as { code?: string }).code === "EPERM";
-  }
-}
 
 /** 正在起、还没记进 units.tsv 的。起到一半死掉的不算。 */
 export function startingIn(s: RunState): readonly Start[] {

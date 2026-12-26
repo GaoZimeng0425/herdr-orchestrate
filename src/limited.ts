@@ -1,14 +1,24 @@
 import { closeSync, openSync, readFileSync } from "node:fs";
+import { replaceFile } from "./lock";
+import { snapshotAt } from "./snapshot";
+import type { Snapshot } from "./state";
 import { BUN, run } from "./sys";
 
-// 跑一条命令，最多跑这么久。用法：bun limited.ts <秒数> <命令>。到点把它和它起的进程都停掉，退出码 124。
-// 单独一个进程：orch verify 自己被打断了，这里照样到点就停，不会留下一条没人管的命令。
+// 跑一条命令，最多跑这么久。用法：bun limited.ts <秒数> <命令> [结果文件]。到点把它和它起的进程都停掉，退出码 124。
+// 单独一个进程：orch verify、orch check 自己被打断了，这里照样到点就停，不会留下一条没人管的命令。
+// 给了结果文件的，跑完把跑成什么样、那一刻目录是什么样写进去：起它的 orch 不在了，后来的也知道，不会拿后来的目录当数。
 
 export const TIMED_OUT = 124;
 const GRACE_MS = 3000;
+export type End = "passed" | "failed" | "late";
+export interface Ended {
+  readonly end: End;
+  /** 刚跑完时目录的样子 */
+  readonly after: Snapshot;
+}
 
 /** 在 dir 里跑一条命令，输出全写进日志，最多跑这么多分钟。 */
-export function runLogged(cmd: string, dir: string, minutes: number, log: string): "passed" | "failed" | "late" {
+export function runLogged(cmd: string, dir: string, minutes: number, log: string): End {
   const fd = openSync(log, "w");
   const seconds = minutes * 60;
   const began = Date.now();
@@ -17,6 +27,26 @@ export function runLogged(cmd: string, dir: string, minutes: number, log: string
   // 命令自己也可能以 124 退出，没到点的不算
   if (p.exitCode === TIMED_OUT && Date.now() - began >= seconds * 1000) return "late";
   return p.exitCode === 0 ? "passed" : "failed";
+}
+
+/** 结果文件跟着日志走。 */
+export const endFile = (log: string): string => `${log}.end`;
+
+/** 在 dir 里开始跑一条命令，不等它，返回进程号。跑完了没有、跑成什么样看 endOf。 */
+export function startLogged(cmd: string, dir: string, minutes: number, log: string): number {
+  const fd = openSync(log, "w");
+  const p = Bun.spawn([...BUN, import.meta.path, String(minutes * 60), cmd, endFile(log)], { cwd: dir, stdout: fd, stderr: fd, stdin: "ignore" });
+  closeSync(fd);
+  return p.pid;
+}
+
+/** 跑成什么样；没跑完、没跑完就被杀了、一起等的人刚收走，都是空的。 */
+export function endOf(log: string): Ended | undefined {
+  try {
+    return JSON.parse(readFileSync(endFile(log), "utf8")) as Ended;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 日志最后几行，缩进好，直接放进报错里。 */
@@ -33,17 +63,27 @@ const stop = (pids: readonly number[], signal: NodeJS.Signals): void => pids.for
   try { process.kill(p, signal); } catch { /* 已经退出了 */ }
 });
 
+/** 停掉一个进程和它下面的全部进程，给它们几秒收拾。 */
+export function stopTree(pid: number): void {
+  // 先记下有哪些：外面的一停，里面的就认不出是谁起的了。经 env 起：ps 不让用的地方只是没有输出，至少停得掉它自己
+  const pids = treeOf(pid, run(["env", "ps", "-axo", "pid=,ppid="]).out);
+  stop(pids, "SIGTERM");
+  Bun.sleepSync(GRACE_MS);
+  stop(pids, "SIGKILL");
+}
+
 if (import.meta.main) {
-  const [seconds = "", cmd = ""] = process.argv.slice(2);
+  const [seconds = "", cmd = "", end] = process.argv.slice(2);
+  const dir = process.cwd();
+  const say = (x: End) => { if (end) replaceFile(end, JSON.stringify({ end: x, after: snapshotAt({ repo: dir, home: "" }, dir) } satisfies Ended)); };
   const child = Bun.spawn(["sh", "-c", cmd], { stdin: "ignore", stdout: "inherit", stderr: "inherit" });
-  const table = () => run(["ps", "-axo", "pid=,ppid="]).out;
   const late = Symbol("late");
   const timer = Bun.sleep(Number(seconds) * 1000).then(() => late);
-  if ((await Promise.race([child.exited, timer])) !== late) process.exit(child.exitCode ?? 1);
-  // 先记下有哪些：外面的一停，里面的就认不出是谁起的了
-  const pids = treeOf(child.pid, table());
-  stop(pids, "SIGTERM");
-  await Bun.sleep(GRACE_MS);
-  stop(pids, "SIGKILL");
+  if ((await Promise.race([child.exited, timer])) !== late) {
+    say(child.exitCode === 0 ? "passed" : "failed");
+    process.exit(child.exitCode ?? 1);
+  }
+  stopTree(child.pid);
+  say("late");
   process.exit(TIMED_OUT);
 }
