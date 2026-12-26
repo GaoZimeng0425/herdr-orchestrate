@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 import { makeRig, ORCH, type Rig } from "./testkit";
 
 // orch spawn 的闸门：并发上限、同一批文件、失败熔断。都走真实的命令，看起没起 worker。
@@ -258,13 +259,35 @@ test("a task reviewed on another machine keeps its place at home, and is fixed a
   expect(JSON.parse(fixer.out).machine).toBeNull();
 });
 
+/** 让起终端那一步停住，等 release 才往下走；最多停 10 秒，到点自己放行。reached 等到真有命令停在那里，等不到就是 false。 */
+function holdStart() {
+  const [reachedFile, releaseFile] = [`${rig.root}/reached`, `${rig.root}/release`];
+  rig.stub("hc", `if [ "$1" = run ]; then
+  touch '${reachedFile}'
+  n=0; while [ ! -e '${releaseFile}' ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+fi
+${rig.liveHc()}`);
+  return {
+    reached: async () => {
+      for (let i = 0; i < 400 && !existsSync(reachedFile); i++) await Bun.sleep(50);
+      return existsSync(reachedFile);
+    },
+    release: () => writeFileSync(releaseFile, ""),
+  };
+}
+
 test("a helper is not started twice at once, and its failures are not the task's", async () => {
   config("max_attempts = 2");
   build("A");
   build("A", "--retry");
   const ask = ["spawn", "r", "A", "explorer", "--brief", BRIEF];
-  const codes = await Promise.all([1, 2, 3].map(() => rig.orchAsync(...ask)));
-  expect(codes.sort()).toEqual([0, 1, 1]);
+  // 一起发出去不等于同时在跑：忙的机器上，后一个去看账本时前一个可能已经起完了，那就不算重复。所以让第一个停在半路
+  const start = holdStart();
+  const first = rig.orchAsync(...ask);
+  expect(await start.reached()).toBe(true);
+  expect(await Promise.all([rig.orchAsync(...ask), rig.orchAsync(...ask)])).toEqual([1, 1]);
+  start.release();
+  expect(await first).toBe(0);
   rig.put(".orch/r/results/A-explorer-1.json", JSON.stringify({ task: "A", role: "explorer", outcome: "failed" }));
   rig.orch("result", "r", "A", "explorer");
   expect(rig.orch(...ask).code).toBe(0);
