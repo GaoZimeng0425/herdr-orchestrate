@@ -36,3 +36,7 @@ Status: done
 来源是提交说明和 `docs/orchestrate-optimization-2026-12-19.md`。12 月 4 日初版的设计会话不在这台机器上，没找到原因的，在那一条里写明没记录。
 
 没收的：minor 攒到收尾一起修、并发数和重试次数、各角色用哪个模型。这些随时能改，写在规则和配置里就够。
+
+### 2026-12-26 不另设 `docs/changes/`
+
+本地原来另有一套没提交的 `docs/changes/`，和 `.scratch/` 重复。用户定了只用 `.scratch/`：没修的问题搬到 `.scratch/orch-check-gaps/`，历史合进 `.scratch/early-changes/spec.md`。只动了文档，没跑测试。
