@@ -1,3 +1,5 @@
+import { Exit } from "./errors";
+
 const ROLE_LABELS: Readonly<Record<string, string>> = {
   implementer: "实现",
   fixer: "修复",
@@ -9,7 +11,7 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
 export function fill(pattern: string, vars: Readonly<Record<string, string | undefined>>): string {
   return pattern.replace(/\{(\w+)\}/g, (whole, key: string) => {
     const v = vars[key];
-    if (v === undefined) throw new Error(`模板 ${pattern} 里的占位符 ${whole} 没有对应的值`);
+    if (v === undefined) throw new Exit("BAD_CONFIG", `模板 ${pattern} 里的占位符 ${whole} 没有对应的值`);
     return v;
   });
 }

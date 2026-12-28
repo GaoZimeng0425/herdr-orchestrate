@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { parseConfig, resolveSkills, type Config, type Role } from "./config";
+import { Exit } from "./errors";
 import { parsePlan, parseUnits, type Plan, type Unit } from "./plan";
 import { existingFiles, runAt, type Place } from "./remote";
-import { storeDir } from "./state";
+import { loadState, storeDir } from "./state";
 import { must } from "./sys";
 
 // 各个命令共用的：报错退出、读配置、读计划和任务清单。
@@ -12,23 +13,30 @@ import { must } from "./sys";
 export const SKILL_DIR = resolve(import.meta.dir, "..");
 export const HOME = homedir();
 
-export class Exit extends Error {
-  constructor(readonly code: number, message: string) {
-    super(message);
-  }
-}
-
 export function repoRoot(): string {
   return must(["git", "rev-parse", "--show-toplevel"]);
 }
 
+export const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+
+/** 语法错了的先报出来：合并时再报，就说不清是哪个文件。 */
+function tomlText(path: string): string {
+  const text = readFileSync(path, "utf8");
+  try {
+    Bun.TOML.parse(text);
+  } catch (e) {
+    throw new Exit("BAD_CONFIG", `${path} 不是合法的 TOML：${e instanceof Error ? e.message : String(e)}`);
+  }
+  return text;
+}
+
 export function loadConfig(repo: string): Config {
   const project = `${repo}/.orch.toml`;
-  return parseConfig(readFileSync(`${SKILL_DIR}/roles.toml`, "utf8"), existsSync(project) ? readFileSync(project, "utf8") : null);
+  return parseConfig(tomlText(`${SKILL_DIR}/roles.toml`), existsSync(project) ? tomlText(project) : null);
 }
 
 export function need(value: string | undefined, what: string): string {
-  if (!value) throw new Exit(64, `缺少参数：${what}`);
+  if (!value) throw new Exit("BAD_ARGS", `缺少参数：${what}`);
   return value;
 }
 
@@ -42,9 +50,13 @@ export const planProblems = (path: string, problems: readonly string[], next: st
 /** 读并校验 .orch/<run>/plan.toml。每次用都重新校验：协调者可能 orch plan 之后又改了它。 */
 export function loadPlan(repo: string, runName: string): Plan {
   const path = `${storeDir(repo, runName)}/plan.toml`;
-  if (!existsSync(path)) throw new Exit(1, `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），运行 orch plan ${runName}`);
+  if (!existsSync(path)) {
+    // 编排名打错了，别让人去给它写计划
+    loadState(repo, runName);
+    throw new Exit("NO_PLAN", `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），运行 orch plan ${runName}`);
+  }
   const parsed = parsePlan(readFileSync(path, "utf8"), loadConfig(repo).roles);
-  if ("problems" in parsed) throw new Exit(1, planProblems(path, parsed.problems, `改完运行 orch plan ${runName}`));
+  if ("problems" in parsed) throw new Exit("BAD_PLAN", planProblems(path, parsed.problems, `改完运行 orch plan ${runName}`));
   return parsed.plan;
 }
 

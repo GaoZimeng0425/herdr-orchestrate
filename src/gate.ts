@@ -1,5 +1,6 @@
 import type { Config } from "./config";
-import { Exit, isReview, loadPlan, unitsText } from "./context";
+import { isReview, loadPlan, unitsText } from "./context";
+import { Exit, type Failure } from "./errors";
 import { DECIDING, unitRow, type UnitRow } from "./ledger";
 import { withLock } from "./lock";
 import { BUSY_STATES, FINAL, parseUnits, readinessOf, type Plan, type Unit } from "./plan";
@@ -89,13 +90,13 @@ function checkPlan(run: string, plan: Plan, s: RunState, units: readonly Unit[],
   if (r?.state !== "waits") return;
   // --allow-overlap 只放行得了文件互斥，放行不了依赖：这句提示只在等文件时给
   const files = planned(plan, s, units, a.task, true)?.state === "ready";
-  throw new Exit(1, `任务 ${a.task} 现在不能起，${r.why}。orch ready ${run} 看现在能起哪些${files ? "；确认要同时改，带 --allow-overlap" : ""}`);
+  throw new Exit(r.code, `任务 ${a.task} 现在不能起，${r.why}。orch ready ${run} 看现在能起哪些${files ? "；确认要同时改，带 --allow-overlap" : ""}`);
 }
 
 /** 失败到了次数就熔断。返回这次算不算失败后的重派：带了 --retry，或者上一个同角色的 worker 自己报了失败、没交结果就退出了。 */
 function checkFailures(run: string, cfg: Config, s: RunState, row: UnitRow | undefined, a: Ask, helper: boolean): boolean {
   if (row?.state === "failed" || row?.state === "abandoned") {
-    throw new Exit(1, `任务 ${a.task} 已经记成 ${row.state}，不再起 worker。用户明确说要重开，才运行 orch mark ${run} ${a.task} ready（失败次数清零），再来起`);
+    throw new Exit("TASK_CLOSED", `任务 ${a.task} 已经记成 ${row.state}，不再起 worker。用户明确说要重开，才运行 orch mark ${run} ${a.task} ready（失败次数清零），再来起`);
   }
   // 来帮忙的失败了，不是这个任务失败；还没起过的（包括刚重开的）谈不上重派
   if (helper || !row || !BUSY_STATES.includes(row.state ?? "")) return false;
@@ -103,7 +104,7 @@ function checkFailures(run: string, cfg: Config, s: RunState, row: UnitRow | und
   if (!a.retry && !reported && !a.died) return false;
   const failures = (Number(row.attempts) || 0) + 1;
   if (failures >= cfg.defaults.max_attempts) {
-    throw new Exit(1, `任务 ${a.task} 已经失败 ${failures} 次，到了 max_attempts，不再重派。运行 orch mark ${run} ${a.task} failed，告诉用户原因，绕开它重新规划其余任务`);
+    throw new Exit("ATTEMPT_LIMIT", `任务 ${a.task} 已经失败 ${failures} 次，到了 max_attempts，不再重派。运行 orch mark ${run} ${a.task} failed，告诉用户原因，绕开它重新规划其余任务`);
   }
   return true;
 }
@@ -124,7 +125,7 @@ function checkCapacity(cfg: Config, all: readonly Occupied[], a: Ask, machines: 
     const before = ahead(all, a.task, machine);
     const limit = limitOf(cfg, machine);
     if (before.length < limit) continue;
-    throw new Exit(1, `${machine ?? "本机"}已经有 ${before.length} 个任务在途，到了 max_parallel（${limit}），任务 ${a.task} 先不起。占着的：${before.map((o) => `${o.task}（${o.state}）`).join("、")}。等有任务到 verified 再起${all.some((o) => o.task === a.task && o.machine !== machine) ? "；去掉 --on，起在它原来那台就不用等" : ""}`);
+    throw new Exit("NO_SLOT", `${machine ?? "本机"}已经有 ${before.length} 个任务在途，到了 max_parallel（${limit}），任务 ${a.task} 先不起。占着的：${before.map((o) => `${o.task}（${o.state}）`).join("、")}。等有任务到 verified 再起${all.some((o) => o.task === a.task && o.machine !== machine) ? "；去掉 --on，起在它原来那台就不用等" : ""}`);
   }
 }
 
@@ -133,7 +134,7 @@ export function admit(repo: string, run: string, cfg: Config, a: Ask): { readonl
   const dir = storeDir(repo, run);
   return withLock(dir, () => {
     const s = loadState(repo, run);
-    if (s.planned === false) throw new Exit(1, `编排 ${run} 还没有计划：把任务写进 ${dir}/plan.toml（格式见 references/store.md），运行 orch plan ${run}，再来起 worker`);
+    if (s.planned === false) throw new Exit("NO_PLAN", `编排 ${run} 还没有计划：把任务写进 ${dir}/plan.toml（格式见 references/store.md），运行 orch plan ${run}，再来起 worker`);
     const plan = s.planned ? loadPlan(repo, run) : undefined;
     const units = unitsText(repo, run);
     const starting = startingIn(s);
@@ -144,7 +145,7 @@ export function admit(repo: string, run: string, cfg: Config, a: Ask): { readonl
     const row = unitRow(units, a.task);
     const helper = row !== undefined && a.readOnly && !a.review && row.role !== a.role;
     const twice = starting.some((x) => x.task === a.task && x.role === a.role) || (s.tasks[a.task]?.workers.filter((w) => w.role === a.role).length ?? 0) !== a.seen;
-    if (twice) throw new Exit(1, `另一个 orch 命令刚给任务 ${a.task} 起了 ${a.role}，这次不起。orch ready ${run} 看现在的状态`);
+    if (twice) throw new Exit("ALREADY_STARTED", `另一个 orch 命令刚给任务 ${a.task} 起了 ${a.role}，这次不起。orch ready ${run} 看现在的状态`);
     const retry = checkFailures(run, cfg, s, row, a, helper);
     if (plan) checkPlan(run, plan, s, withStarting(parseUnits(units), starting), a);
     const all = occupied(cfg, s, units);
@@ -157,16 +158,16 @@ export function admit(repo: string, run: string, cfg: Config, a: Ask): { readonl
 }
 
 /** 任务变成要修以后，现在动手会撞上什么。已经验过又退回来的，名额和文件可能都给了别人；状态得照实记，所以只提醒。 */
-export function fixingConflicts(repo: string, run: string, cfg: Config, task: string, allowOverlap = false): readonly string[] {
+export function fixingConflicts(repo: string, run: string, cfg: Config, task: string, allowOverlap = false): readonly Failure[] {
   const s = loadState(repo, run);
   const units = unitsText(repo, run);
   const plan = s.planned ? loadPlan(repo, run) : undefined;
   const table = withStarting(parseUnits(units), startingIn(s));
   const files = plan ? planned(plan, s, table, task, allowOverlap) : undefined;
   const all = occupied(cfg, s, units);
-  const over = [...new Set(all.filter((o) => o.task === task).map((o) => o.machine))].flatMap((machine) => {
+  const over = [...new Set(all.filter((o) => o.task === task).map((o) => o.machine))].flatMap((machine): readonly Failure[] => {
     const before = ahead(all, task, machine);
-    return before.length >= limitOf(cfg, machine) ? [`先别发修复：${machine ?? "本机"}的名额给了 ${before.map((o) => o.task).join("、")}，到了 max_parallel（${limitOf(cfg, machine)}），等其中一个到 verified`] : [];
+    return before.length >= limitOf(cfg, machine) ? [{ code: "NO_SLOT", message: `先别发修复：${machine ?? "本机"}的名额给了 ${before.map((o) => o.task).join("、")}，到了 max_parallel（${limitOf(cfg, machine)}），等其中一个到 verified` }] : [];
   });
-  return [...(files?.state === "waits" ? [`先别发修复：${files.why}`] : []), ...over];
+  return [...(files?.state === "waits" ? [{ code: files.code, message: `先别发修复：${files.why}` }] : []), ...over];
 }

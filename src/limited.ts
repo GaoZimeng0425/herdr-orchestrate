@@ -1,4 +1,6 @@
 import { closeSync, openSync, readFileSync } from "node:fs";
+import { constants } from "node:os";
+import type { Failure } from "./errors";
 import { replaceFile } from "./lock";
 import { snapshotAt } from "./snapshot";
 import type { Snapshot } from "./state";
@@ -10,23 +12,38 @@ import { BUN, run } from "./sys";
 
 export const TIMED_OUT = 124;
 const GRACE_MS = 3000;
-export type End = "passed" | "failed" | "late";
+/** 被信号停掉的，退出码是它加上信号的编号，和 sh 一样 */
+const SIGNALED = 128;
+
+/** 没过是哪一种、怎么了；过了的是空的。实现者看的报错、账本、给评审者的话，都用这一份。 */
+export function failureOf(exitCode: number): Failure | undefined {
+  if (exitCode === 0) return undefined;
+  const red = `没过，退出码 ${exitCode}`;
+  // 这三种是 sh 的规定。前面的可能已经跑过一些了，所以不说「没跑起来」
+  if (exitCode === 127) return { code: "VERIFY_CANNOT_RUN", message: `${red}：有命令找不到` };
+  if (exitCode === 126) return { code: "VERIFY_CANNOT_RUN", message: `${red}：有命令不能运行，多半是没有可执行权限` };
+  const signal = Object.entries(constants.signals).find(([, n]) => n === exitCode - SIGNALED)?.[0];
+  return { code: "VERIFY_FAILED", message: signal ? `${red}：被 ${signal} 停掉了` : red };
+}
+const timedOut = (minutes: number): Failure => ({ code: "VERIFY_TIMED_OUT", message: `跑了 ${minutes} 分钟没跑完，到时限停掉了，没有结论` });
+
 export interface Ended {
-  readonly end: End;
+  /** 过了的写 null，不是不写：缺了这一项的是读不懂的，不能当成过了 */
+  readonly error: Failure | null;
   /** 刚跑完时目录的样子 */
   readonly after: Snapshot;
 }
 
-/** 在 dir 里跑一条命令，输出全写进日志，最多跑这么多分钟。 */
-export function runLogged(cmd: string, dir: string, minutes: number, log: string): End {
+/** 在 dir 里跑一条命令，输出全写进日志，最多跑这么多分钟。过了的返回空。 */
+export function runLogged(cmd: string, dir: string, minutes: number, log: string): Failure | undefined {
   const fd = openSync(log, "w");
   const seconds = minutes * 60;
   const began = Date.now();
   const p = Bun.spawnSync([...BUN, import.meta.path, String(seconds), cmd], { cwd: dir, stdout: fd, stderr: fd, stdin: "ignore" });
   closeSync(fd);
   // 命令自己也可能以 124 退出，没到点的不算
-  if (p.exitCode === TIMED_OUT && Date.now() - began >= seconds * 1000) return "late";
-  return p.exitCode === 0 ? "passed" : "failed";
+  if (p.exitCode === TIMED_OUT && Date.now() - began >= seconds * 1000) return timedOut(minutes);
+  return failureOf(p.exitCode ?? 1);
 }
 
 /** 结果文件跟着日志走。 */
@@ -43,7 +60,8 @@ export function startLogged(cmd: string, dir: string, minutes: number, log: stri
 /** 跑成什么样；没跑完、没跑完就被杀了、一起等的人刚收走，都是空的。 */
 export function endOf(log: string): Ended | undefined {
   try {
-    return JSON.parse(readFileSync(endFile(log), "utf8")) as Ended;
+    const ended = JSON.parse(readFileSync(endFile(log), "utf8")) as Ended;
+    return ended.error === undefined ? undefined : ended;
   } catch {
     return undefined;
   }
@@ -75,15 +93,16 @@ export function stopTree(pid: number): void {
 if (import.meta.main) {
   const [seconds = "", cmd = "", end] = process.argv.slice(2);
   const dir = process.cwd();
-  const say = (x: End) => { if (end) replaceFile(end, JSON.stringify({ end: x, after: snapshotAt({ repo: dir, home: "" }, dir) } satisfies Ended)); };
+  const say = (error: Failure | undefined) => { if (end) replaceFile(end, JSON.stringify({ error: error ?? null, after: snapshotAt({ repo: dir, home: "" }, dir) } satisfies Ended)); };
   const child = Bun.spawn(["sh", "-c", cmd], { stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   const late = Symbol("late");
   const timer = Bun.sleep(Number(seconds) * 1000).then(() => late);
   if ((await Promise.race([child.exited, timer])) !== late) {
-    say(child.exitCode === 0 ? "passed" : "failed");
-    process.exit(child.exitCode ?? 1);
+    const code = child.exitCode ?? SIGNALED + ((constants.signals as Record<string, number>)[child.signalCode ?? ""] ?? 0);
+    say(failureOf(code));
+    process.exit(code);
   }
   stopTree(child.pid);
-  say("late");
+  say(timedOut(Number(seconds) / 60));
   process.exit(TIMED_OUT);
 }

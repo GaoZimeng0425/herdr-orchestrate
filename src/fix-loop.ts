@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { Config } from "./config";
+import type { Failure } from "./errors";
 import { detectLoop, type Round } from "./loop";
 import { resultName } from "./results";
 import { currentWorkers, type RunState } from "./state";
@@ -20,7 +21,7 @@ function earlierFingerprint(task: string, role: string, attempt: number, dir: st
 }
 
 /** 要修的结论出来后看两件事：是不是在打转，是不是到了轮数上限。是就返回原因和做法，协调者按 failure.md 的「修复循环」办。 */
-export function fixLoopProblem(cfg: Config, s: RunState, task: string, roleName: string, review: Review, dir: string): string | undefined {
+export function fixLoopProblem(cfg: Config, s: RunState, task: string, roleName: string, review: Review, dir: string): Failure | undefined {
   const rounds = currentWorkers(s.tasks[task]).filter((w) => w.role === roleName).sort((a, b) => a.attempt - b.attempt);
   const round = (rounds.at(-1)?.attempt ?? rounds.length) - (s.tasks[task]?.reopened?.[roleName] ?? 0);
   const loop = detectLoop(
@@ -33,10 +34,10 @@ export function fixLoopProblem(cfg: Config, s: RunState, task: string, roleName:
     { tree: rounds.at(-1)?.tree ?? "", fingerprint: fixFingerprint(review) },
   );
   if (round >= cfg.defaults.max_review_rounds) {
-    return `任务 ${task} 评审到上限了：这是第 ${round} 轮，max_review_rounds 就是这么多。不再派修复。剩下的要修的条目逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户`;
+    return { code: "REVIEW_LIMIT", message: `任务 ${task} 评审到上限了：这是第 ${round} 轮，max_review_rounds 就是这么多。不再派修复。剩下的要修的条目逐条裁定：值得修的另立任务，其余搁置或驳回，每条记进 decisions.tsv，并告诉用户` };
   }
   const escalate = "不要再照常派一轮修复。写一份新 brief，带上原 worker 试过什么、评审仍然要求的条目，起一个新 worker，模型升一档（orch spawn --model）；见 references/failure.md 的「修复循环」";
-  if (loop?.kind === "oscillation") return `任务 ${task} 在打转：第 ${round} 轮的代码和第 ${loop.round} 轮完全一样，修了又绕回原样。${escalate}`;
-  if (loop?.kind === "stagnation") return `任务 ${task} 在打转：第 ${round} 轮要修的条目和第 ${loop.round} 轮一模一样，连续两轮没动。${escalate}`;
+  if (loop?.kind === "oscillation") return { code: "FIX_LOOP", message: `任务 ${task} 在打转：第 ${round} 轮的代码和第 ${loop.round} 轮完全一样，修了又绕回原样。${escalate}` };
+  if (loop?.kind === "stagnation") return { code: "FIX_LOOP", message: `任务 ${task} 在打转：第 ${round} 轮要修的条目和第 ${loop.round} 轮一模一样，连续两轮没动。${escalate}` };
   return undefined;
 }

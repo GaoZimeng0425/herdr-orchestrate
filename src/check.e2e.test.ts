@@ -71,10 +71,10 @@ test("a check that went red before it went green is shown to the reviewer", () =
   expect(red.code).toBe(1);
   expect(red.err).toContain("超时了");
   expect(red.err).toContain("只单独重跑");
-  expect(check().out).toContain("1 次没过");
+  expect(check().out).toContain("1 次没有过");
   const told = review(sha);
   expect(told).toContain("过了，不用重跑");
-  const log = told.match(/1 次没过，输出在 (\S+?\.log)/)?.[1] ?? "";
+  const log = told.match(/1 次没有过：\[VERIFY_FAILED\] 没过，退出码 1，输出在 (\S+?\.log)/)?.[1] ?? "";
   expect(rig.sh(["cat", log]).out).toContain("超时了");
 });
 
@@ -83,9 +83,104 @@ test("a check that never went green is not passed off as one that did", () => {
   const sha = commit();
   check();
   const told = review(sha);
-  expect(told).toContain("没过（跑了 1 次）");
+  expect(told).toContain("[VERIFY_FAILED] 没过，退出码 1");
   expect(told).not.toContain("过了，不用重跑");
 });
+
+test("a commit that stays red is not run whole again and again", () => {
+  setup(`echo x >> '${rig.root}/count'; exit 3`);
+  commit();
+  expect(check().err).toContain("[VERIFY_FAILED] 没过，退出码 3");
+  expect(check().err).toContain("[VERIFY_FAILED]");
+  const third = check();
+  expect(third.code).toBe(1);
+  expect(third.err).toContain("[CHECK_LIMIT]");
+  expect(third.err).toContain("退出码 3");
+  expect(count()).toBe("2");
+  // 改了代码就重新算
+  commit();
+  expect(check().err).toContain("[VERIFY_FAILED]");
+  expect(count()).toBe("3");
+});
+
+test("a command that is not there is told apart from a red test", () => {
+  setup("no-such-command-here");
+  const sha = commit();
+  expect(check().err).toContain("[VERIFY_CANNOT_RUN] 没过，退出码 127：有命令找不到");
+  expect(review(sha)).toContain("[VERIFY_CANNOT_RUN]");
+});
+
+test("a red run that also leaves files behind still counts, and says what it left", () => {
+  setup(`echo x >> '${rig.root}/count'; echo t > left.txt; exit 1`);
+  const sha = commit();
+  for (let i = 0; i < 2; i++) {
+    const r = check();
+    expect(r.err).toContain("[VERIFY_FAILED] 没过，退出码 1");
+    expect(r.err).toContain("left.txt");
+    rig.sh(["rm", "left.txt"], dir());
+  }
+  expect(check().err).toContain("[CHECK_LIMIT]");
+  expect(count()).toBe("2");
+  expect(review(sha)).toContain("[VERIFY_FAILED]");
+});
+
+test("each reason a task cannot be checked is its own", () => {
+  setup("true");
+  const at = (...args: string[]) => rig.sh(["env", "ORCH_WORKER=1", rig.orchPath, "check", ...args, "--repo", rig.repo], dir()).err;
+  expect(at("r", "NOPE")).toContain("[NO_TASK]");
+  expect(at("nope", "A")).toContain("[NO_RUN]");
+  rig.editRun((s) => { const tasks = s.tasks as Record<string, { workers: object[] }>; return { ...s, tasks: { ...tasks, A: { ...tasks.A, workers: tasks.A!.workers.map((w) => ({ ...w, machine: "mini" })) } } }; });
+  expect(at("r", "A")).toContain("[OTHER_MACHINE]");
+});
+
+/** 账本里记过的几遍 */
+const ranBefore = (sha: string, cmd: string, ...runs: object[]) => rig.editRun((s) => {
+  const tasks = s.tasks as Record<string, object>;
+  return { ...s, tasks: { ...tasks, A: { ...tasks.A, checks: runs.map((r, i) => ({ sha, cmd, log: `${rig.repo}/.orch/r/results/A-check-${i + 1}.log`, passed: false, ...r })) } } };
+});
+const late = (minutes: number) => ({ minutes, error: { code: "VERIFY_TIMED_OUT", message: `跑了 ${minutes} 分钟没跑完` } });
+
+test("runs that ran out of a shorter time do not count once there is more of it", () => {
+  setup(`echo x >> '${rig.root}/count'`);
+  const sha = commit();
+  const cmd = `echo x >> '${rig.root}/count'`;
+  ranBefore(sha, cmd, late(30), late(30));
+  expect(check().err).toContain("[CHECK_LIMIT]");
+  expect(count()).toBe("0");
+  ranBefore(sha, cmd, late(5), late(5));
+  expect(check().err).toBe("");
+  expect(count()).toBe("1");
+});
+
+test("a run that ran out of a shorter time is not held up to the reviewer once there is more of it", () => {
+  setup("true");
+  const sha = commit();
+  ranBefore(sha, "true", late(5));
+  expect(review(sha)).not.toContain(RAN);
+});
+
+test("runs recorded before there were reasons still read as red", () => {
+  setup("true");
+  const sha = commit();
+  ranBefore(sha, "true", {});
+  expect(review(sha)).toContain("[VERIFY_FAILED] 没过，输出在");
+});
+
+test("a check that ran out of time is told apart from one that went red", () => {
+  setup("echo 跑到第三条; sleep 300");
+  rig.put(".orch.toml", `[defaults]\nverify_minutes = 1\n${rig.sh(["cat", ".orch.toml"]).out}`);
+  const sha = commit();
+  const r = check();
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("[VERIFY_TIMED_OUT] 跑了 1 分钟没跑完");
+  expect(r.err).toContain("跑到第三条");
+  expect(r.err).toContain("verify_minutes");
+  // 之后调大了时限，靠它认出这一遍不算了
+  expect(JSON.parse(rig.store("run.json")).tasks.A.checks).toMatchObject([{ minutes: 1, passed: false }]);
+  const told = review(sha);
+  expect(told).toContain("[VERIFY_TIMED_OUT] 跑了 1 分钟没跑完");
+  expect(told.slice(told.indexOf(RAN)).split("\n\n")[0]).not.toContain("没过");
+}, 120_000);
 
 test("a new commit has to be checked again", () => {
   setup("true");

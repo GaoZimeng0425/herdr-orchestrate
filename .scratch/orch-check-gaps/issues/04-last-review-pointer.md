@@ -1,6 +1,6 @@
 # 04: 整体评审「接着上次的」会指错
 
-Status: needs-triage
+Status: done
 Blocked by: None
 
 - 现象一：计划里的整体验收标准中间插进一条，再运行 `orch verify`，新的评审者被要求「按文字对」上次的标准，但上次的结果文件里只有编号，说明里也没有指到上次的 brief，它没有文字可对，按编号对就错位。

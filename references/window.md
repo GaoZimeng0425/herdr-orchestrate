@@ -37,6 +37,8 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 
 ## 退出码
 
+报错的第一行是 `orch <命令>: [CODE] 说明`。先看 `CODE`，它说是哪一种错；后面写着具体是哪个、下一步做什么，照着做。全表和每一种的意思在 `src/errors.ts`。`INTERNAL` 是 `orch` 自己的毛病，换个写法重试没用，告诉用户。
+
 - **0**：任务已送达。输出里有 worker 地址。
 - **2**：worker 卡在对话框上，任务**还没发**，输出里带屏幕内容。
   - 「信任此目录及其仓库」，且里面的仓库路径就是你在编排的仓库：`hc keys <地址> down enter`。同一仓库后面的 worktree 不会再弹。
@@ -44,18 +46,18 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
   - 处理完运行输出里给的 `orch deliver ...` 补发（brief 和 `--skill` 记着起它时的，不用重写）。**不要再 spawn 一次**。
 - **3**：90 秒内没就绪，或者 hc 没确认送达。先 `hc read <地址>` 看清楚，不要盲目重发。
 - **1 / 64**：配置、参数或 git 出错，看报错修。认不得的参数、缺值的选项、多出来的词都是 64，命令什么也没做。按计划拦下来的也是 1，报错里写了下一步：
-  - 编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
-  - 项目 `.orch.toml` 想换启动命令，这一条用户还没看过（没问过，或者问过以后项目又改了）：把报错里的整条命令给用户看，再照提示运行 `orch init <run> --project-command yes`（或 `no`），然后重新起。`orch wait` 自动起评审时被这一条拦下的，以后不会自己补，也要你用 `orch spawn` 起。
-  - 技术方案还没定、定了以后又改过、这个任务在 `design.md` 里没有或者写着「待定」：照 design.md 定好，运行 `orch design <run>`，再来起。只拦会改代码的角色。
-  - brief 或这个任务的方案里提到的文件还没提交：worker 在自己的目录里看不到它，或者看到的是旧的。报错里列了是哪几个，只提交这几个，再来起；里面有用户没说过的改动，先问用户。用不着它看到的，带 `--allow-uncommitted`。写绝对路径的不拦。
-  - 任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
-  - 有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研、架构）不受这一道拦。
-  - 那台的名额满了（`max_parallel`）：报错里列了占着的任务，等其中一个到 verified。名额对新编排生效，旧账本（升级前建的）照旧自己数。
-  - `standing.md` 顶上有 `STOP`：见 failure.md 的「停止线」。
-  - 失败到了 `max_attempts`，或任务已经是 `failed` / `abandoned`：见 failure.md 的「重试」。
-  - 另一个 `orch` 命令刚给这个任务起了同一个角色：不用再起。
-  - `result = "review"` 的角色（评审）：缺 `--sha` 或 `--task-brief` 是 64；`--sha` 不是那台仓库里的提交、任务 brief 的 ACCEPTANCE 栏切不出验收点是 1。这些都起不了评审。
-  - 评审要用的目录里还有人：实现者还在干活、没交结果，或者上一个评审者还没交。实现者的等它交了再起；评审者的等它交了、用 `orch result` 读过再起，评审一次只有一个。不等了，先 `hc kill` 它。
+  - `NO_PLAN`，编排还没有计划（`orch init` 之后没跑过 `orch plan`）：写 `plan.toml`，跑 `orch plan`，再来起。
+  - `COMMAND_NOT_APPROVED`，项目 `.orch.toml` 想换启动命令，这一条用户还没看过（没问过，或者问过以后项目又改了）：把报错里的整条命令给用户看，再照提示运行 `orch init <run> --project-command yes`（或 `no`），然后重新起。`orch wait` 自动起评审时被这一条拦下的，以后不会自己补，也要你用 `orch spawn` 起。
+  - `DESIGN_NOT_SETTLED`，技术方案还没定、定了以后又改过、这个任务在 `design.md` 里没有或者写着「待定」：照 design.md 定好，运行 `orch design <run>`，再来起。只拦会改代码的角色。
+  - `UNCOMMITTED`，brief 或这个任务的方案里提到的文件还没提交：worker 在自己的目录里看不到它，或者看到的是旧的。报错里列了是哪几个，只提交这几个，再来起；里面有用户没说过的改动，先问用户。用不着它看到的，带 `--allow-uncommitted`。写绝对路径的不拦。
+  - `DEPS_NOT_READY`，任务的依赖没到 verified：等。依赖的任务已经 `failed` / `abandoned`、等不到了，就改 `plan.toml` 去掉这个依赖，再跑一次 `orch plan`。
+  - `FILES_BUSY`，有在跑的任务在改同一批文件：等它到 verified。确认要同时改（比如同一目录下互不相干的文件），带 `--allow-overlap`。只读的角色（评审、调研、架构）不受这一道拦。
+  - `NO_SLOT`，那台的名额满了（`max_parallel`）：报错里列了占着的任务，等其中一个到 verified。名额对新编排生效，旧账本（升级前建的）照旧自己数。
+  - `STOPPED`，`standing.md` 顶上有 `STOP`：见 failure.md 的「停止线」。
+  - 失败到了 `max_attempts`（`ATTEMPT_LIMIT`），或任务已经是 `failed` / `abandoned`（`TASK_CLOSED`）：见 failure.md 的「重试」。
+  - `ALREADY_STARTED`，另一个 `orch` 命令刚给这个任务起了同一个角色：不用再起。
+  - `result = "review"` 的角色（评审）：缺 `--sha` 或 `--task-brief` 是 64；`--sha` 不是那台仓库里的提交（`COMMIT_NOT_FOUND`）、任务 brief 的 ACCEPTANCE 栏切不出验收点（`NO_ACCEPTANCE`）是 1。这些都起不了评审。
+  - 评审要用的目录里还有人：实现者还在干活、没交结果（`WORKER_BUSY`），或者上一个评审者还没交（`UNDER_REVIEW`）。实现者的等它交了再起；评审者的等它交了、用 `orch result` 读过再起，评审一次只有一个。不等了，先 `hc kill` 它。
 
 `orch result` 读到评审结果时分三步，前一步不过就退出，不往下走。先看格式（task 对不上、outcome、verdict、severity 不是规定的取值）：退出码 **1**，不出结论；按提示让这个 worker 只改格式、不改结论地重写一遍。再对照起评审时附上的验收点逐条核对：缺一条、多一条、判了 fail 却没有对应的 blocker 或 major、发现没有证据、提交号对不上，都退出码 **1**，不裁定；照提示让它补全，评错了提交的才重评（见 brief.md）；加这项之前起的评审，账本里没记验收点，不查这一步。都过了才原样打出结果文件，后面跟一段 `--- orch 核对`：结论（通过 / 要修 / 有验收点没验 / 待确认 / 结论不算数 / 没评成）、各严重度的条数、要修的条目、`followups.md` 要抄的行。最后一行写它记了什么账、下一步做什么。照这一段行动，不用回去数 findings。
 
@@ -67,7 +69,7 @@ orch spawn <run> <task> <role> --brief .orch/<run>/briefs/<task>-<attempt>.md --
 - 核对只看 HEAD 和没提交改动的清单：被 .gitignore 忽略的文件、本来就没提交的文件又改了内容，这两类看不见。
 - 账本里没记快照的 worker（加这项核对之前起的）不核对，照常退出 0。
 
-`orch result` 还有退出码 **6**：评审的结论是要修，而且修复在打转，或者评审到了轮数上限（`max_review_rounds`，默认 5）。结果文件和结论段已经打出来了，报错里写了是哪一种、下一步怎么做，按 failure.md 的「修复循环」办。到上限后 `orch spawn ... reviewer` 会拒绝再起（退出码 1）。打转只认两种看得见的事实：这一轮的代码和之前某一轮完全一样，或者这一轮要修的条目和上一轮一模一样。加这项之前起的评审，账本里没记代码指纹，只比条目。
+`orch result` 还有退出码 **6**：评审的结论是要修，而且修复在打转，或者评审到了轮数上限（`max_review_rounds`，默认 5）。结果文件和结论段已经打出来了，报错里写了是哪一种、下一步怎么做，按 failure.md 的「修复循环」办。到上限后 `orch spawn ... reviewer` 会拒绝再起，同样是 6（`REVIEW_LIMIT`）。打转只认两种看得见的事实：这一轮的代码和之前某一轮完全一样，或者这一轮要修的条目和上一轮一模一样。加这项之前起的评审，账本里没记代码指纹，只比条目。
 
 worker 里运行 `orch` 命令都是退出码 **5**：worker 不向下派工，协调者自己的终端不受影响。唯一的例外是 `orch check`：实现者用它跑自己任务的 `verify`，由 orch 记账。
 

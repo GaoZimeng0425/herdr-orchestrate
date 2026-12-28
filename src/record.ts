@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, relative } from "node:path";
+import { Exit } from "./errors";
 import { lastVerdict, ledgerLine, patchUnit, stateAfterReview, unitRow, type Conclusion, type LedgerRow, type UnitRow } from "./ledger";
 import { replaceFile, withLock } from "./lock";
 import { FINAL } from "./plan";
@@ -146,10 +147,10 @@ export function recordResult(repo: string, run: string, worker: Worker, r: Read)
 
 function trackedRow(repo: string, run: string, task: string) {
   const dir = storeDir(repo, run);
-  if (!loadState(repo, run).tracked) throw new Error(`编排 ${run} 的账本是升级前建的，状态和结论照旧手工改 units.tsv 和 ledger.tsv`);
+  if (!loadState(repo, run).tracked) throw new Exit("OLD_LEDGER", `编排 ${run} 的账本是升级前建的，状态和结论照旧手工改 units.tsv 和 ledger.tsv`);
   const units = existsSync(`${dir}/units.tsv`) ? readUnits(dir) : "";
   const row = unitRow(units, task);
-  if (!row) throw new Error(`units.tsv 里没有任务 ${task}`);
+  if (!row) throw new Exit("NO_TASK", `units.tsv 里没有任务 ${task}`);
   return { dir, units, row };
 }
 
@@ -160,11 +161,11 @@ export function acceptable(repo: string, run: string, task: string, readOnly: (r
   const last = lastVerdict(readLedger(dir), task);
   const code = changesCode(s, row.role ?? "", task, readOnly);
   const open = code ? ["review", "fixing", "verified"] : ["running", "review", "fixing", "verified"];
-  if (code && !last) throw new Error(`任务 ${task} 还没有评审结论，不能直接确认。先起评审，再运行 orch result ${run} ${task} reviewer`);
-  if (!open.includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，没有在等确认`);
+  if (code && !last) throw new Exit("NO_VERDICT", `任务 ${task} 还没有评审结论，不能直接确认。先起评审，再运行 orch result ${run} ${task} reviewer`);
+  if (!open.includes(row.state ?? "")) throw new Exit("WRONG_STATE", `任务 ${task} 现在是 ${row.state}，没有在等确认`);
   // 确认的得是现在这次核对：上一次的说的是别的代码，确认了也不算数，还会把正在核对的关掉
-  if (task === FINAL && s.final && (!currentWorkers(s.tasks[task]).at(-1)?.recorded || last?.head_sha !== s.final.sha)) throw new Error(`整体验证最近这次核对还没有结论，先运行 orch verify ${run} 看到哪一步了`);
-  if (!code && !currentWorkers(s.tasks[task]).some((w) => w.recorded)) throw new Error(`任务 ${task} 还没有交结果，先运行 orch result ${run} ${task} ${row.role}`);
+  if (task === FINAL && s.final && (!currentWorkers(s.tasks[task]).at(-1)?.recorded || last?.head_sha !== s.final.sha)) throw new Exit("NO_VERDICT", `整体验证最近这次核对还没有结论，先运行 orch verify ${run} 看到哪一步了`);
+  if (!code && !currentWorkers(s.tasks[task]).some((w) => w.recorded)) throw new Exit("RESULT_MISSING", `任务 ${task} 还没有交结果，先运行 orch result ${run} ${task} ${row.role}`);
   return { row, last };
 }
 
@@ -179,7 +180,7 @@ export function acceptTask(repo: string, run: string, task: string, reason: stri
   const dir = storeDir(repo, run);
   withLock(dir, () => {
     const now = acceptable(repo, run, task, readOnly);
-    if (JSON.stringify(now) !== JSON.stringify(seen)) throw new Error(`任务 ${task} 的账本刚被别的命令改过，看一眼 ledger.tsv 再决定`);
+    if (JSON.stringify(now) !== JSON.stringify(seen)) throw new Exit("CHANGED_MEANWHILE", `任务 ${task} 的账本刚被别的命令改过，看一眼 ledger.tsv 再决定`);
     const { row, last } = now;
     appendVerdict(dir, { task, branch: row.branch ?? "", head_sha: last?.head_sha ?? "", verdict: last?.verdict ?? "", conclusion: "accepted", by: "coordinator", evidence: reason });
     // 驳回了的条目，以后再要修也不带上
@@ -197,11 +198,11 @@ export function markTask(repo: string, run: string, task: string, mark: Mark): v
   const dir = storeDir(repo, run);
   withLock(dir, () => {
     const { units, row } = trackedRow(repo, run, task);
-    if (task === FINAL && ["landed", "abandoned"].includes(mark) && loadState(repo, run).final) throw new Error(`${FINAL} 是整体验证，不能记成 ${mark}：不用它就不管它，它不影响别的任务`);
-    if (mark === "landed" && row.state !== "verified") throw new Error(`任务 ${task} 现在是 ${row.state}，只有 verified 的能记成 landed`);
-    if (mark === "fixing" && !["review", "verified"].includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，只有评审过的能改判成 fixing`);
-    if (mark !== "landed" && row.state === "landed") throw new Error(`任务 ${task} 已经 landed，不能改成 ${mark}`);
-    if (mark === "ready" && !["failed", "abandoned"].includes(row.state ?? "")) throw new Error(`任务 ${task} 现在是 ${row.state}，只有 failed 和 abandoned 的能重开`);
+    if (task === FINAL && ["landed", "abandoned"].includes(mark) && loadState(repo, run).final) throw new Exit("WRONG_STATE", `${FINAL} 是整体验证，不能记成 ${mark}：不用它就不管它，它不影响别的任务`);
+    if (mark === "landed" && row.state !== "verified") throw new Exit("WRONG_STATE", `任务 ${task} 现在是 ${row.state}，只有 verified 的能记成 landed`);
+    if (mark === "fixing" && !["review", "verified"].includes(row.state ?? "")) throw new Exit("WRONG_STATE", `任务 ${task} 现在是 ${row.state}，只有评审过的能改判成 fixing`);
+    if (mark !== "landed" && row.state === "landed") throw new Exit("WRONG_STATE", `任务 ${task} 已经 landed，不能改成 ${mark}`);
+    if (mark === "ready" && !["failed", "abandoned"].includes(row.state ?? "")) throw new Exit("WRONG_STATE", `任务 ${task} 现在是 ${row.state}，只有 failed 和 abandoned 的能重开`);
     const s = loadState(repo, run);
     const t = s.tasks[task];
     if (mark === "fixing" && t && row.state === "verified") saveState(withTask(s, task, { ...t, since: Date.now() }));

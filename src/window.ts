@@ -1,4 +1,4 @@
-import { Exit } from "./context";
+import { Exit } from "./errors";
 import { tabTitle } from "./naming";
 import type { RunState } from "./state";
 import { json, run } from "./sys";
@@ -14,7 +14,7 @@ export function findHome(terminal: string): { space: string; tab: string } {
     const tab = sp.tabs.find((t) => t.terminals.some((x) => x.terminal === terminal));
     if (tab) return { space: sp.id, tab: tab.id };
   }
-  throw new Exit(1, `在 herdr-app ls 里找不到终端 ${terminal} 所在的空间`);
+  throw new Exit("SPACE_NOT_FOUND", `在 herdr-app ls 里找不到终端 ${terminal} 所在的空间`);
 }
 
 export function tabAlive(tab: string): boolean {

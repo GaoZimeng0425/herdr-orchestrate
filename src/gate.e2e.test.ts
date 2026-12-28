@@ -207,7 +207,7 @@ test("a reopened task gets a fresh set of review rounds", () => {
   const v1 = commit("A");
   review("A", v1);
   expect(verdict("A", 1, v1, major).code).toBe(6);
-  expect(review("A", v1).code).toBe(1);
+  expect(review("A", v1)).toMatchObject({ code: 6, err: expect.stringContaining("[REVIEW_LIMIT]") });
   rig.orch("mark", "r", "A", "abandoned");
   rig.orch("mark", "r", "A", "ready");
   expect(build("A").code).toBe(0);

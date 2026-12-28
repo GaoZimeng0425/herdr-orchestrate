@@ -1,6 +1,6 @@
 # 05: verify 超时，告诉评审者的是「没过」
 
-Status: needs-triage
+Status: done
 Blocked by: None
 
 - 现象：verify 跑到 `verify_minutes` 被停掉，评审者看到的是「没过（跑了 1 次）」。守则让它只重跑红的那几条，但日志里没有红的测试，整条命令也从来没跑完过。

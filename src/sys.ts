@@ -1,3 +1,5 @@
+import { Exit } from "./errors";
+
 export interface Result {
   readonly code: number;
   readonly out: string;
@@ -11,13 +13,17 @@ export interface Result {
 export const BUN: readonly string[] = [process.execPath, "--env-file=/dev/null", "--config=/dev/null"];
 
 export function run(cmd: readonly string[], cwd?: string): Result {
-  const p = Bun.spawnSync([...cmd], { cwd, stdout: "pipe", stderr: "pipe" });
-  return { code: p.exitCode ?? 1, out: p.stdout.toString().trim(), err: p.stderr.toString().trim() };
+  try {
+    const p = Bun.spawnSync([...cmd], { cwd, stdout: "pipe", stderr: "pipe" });
+    return { code: p.exitCode ?? 1, out: p.stdout.toString().trim(), err: p.stderr.toString().trim() };
+  } catch (e) {
+    throw new Exit("COMMAND_FAILED", `运行不了 ${cmd[0]}：${e instanceof Error ? e.message : String(e)}。没装，或者不在 PATH 里；也可能是目录 ${cwd ?? "."} 不在了`);
+  }
 }
 
 export function must(cmd: readonly string[], cwd?: string): string {
   const r = run(cmd, cwd);
-  if (r.code !== 0) throw new Error(`命令失败（${r.code}）：${cmd.join(" ")}\n${r.err || r.out}`);
+  if (r.code !== 0) throw new Exit("COMMAND_FAILED", `命令失败（${r.code}）：${cmd.join(" ")}\n${r.err || r.out}`);
   return r.out;
 }
 
@@ -26,6 +32,6 @@ export function json<T>(cmd: readonly string[], cwd?: string): T {
   try {
     return JSON.parse(out) as T;
   } catch {
-    throw new Error(`命令输出不是 JSON：${cmd.join(" ")}\n${out.slice(0, 500)}`);
+    throw new Exit("COMMAND_FAILED", `命令输出不是 JSON：${cmd.join(" ")}\n${out.slice(0, 500)}`);
   }
 }

@@ -1,6 +1,7 @@
 // 结构化计划（.orch/<run>/plan.toml）：协调者在定框时写，orch 校验它、由它生成任务清单、起 worker 时按它拦。
 // 校验把所有问题一次报全，协调者一次改完；调度只看 units.tsv 的 state 和计划里的依赖、文件。
 import type { Role } from "./config";
+import type { Code } from "./errors";
 
 type Table = Record<string, unknown>;
 
@@ -273,7 +274,7 @@ export function unitsLine(t: PlanTask): string {
 }
 
 /** 一个任务现在能不能起。和 ready.ts 的 Readiness（终端就绪了没有）不是一回事。 */
-export type TaskReadiness = { readonly state: "ready" } | { readonly state: "waits"; readonly why: string };
+export type TaskReadiness = { readonly state: "ready" } | { readonly state: "waits"; readonly code: Code; readonly why: string };
 
 /** 一个任务现在能不能起。不在计划里的任务返回空：不检查。waitsFor：改同一批文件的，要不要等它；不写就都等。 */
 export function readinessOf(plan: Plan, units: readonly Unit[], id: string, allowOverlap: boolean, waitsFor: (other: string) => boolean = () => true): TaskReadiness | undefined {
@@ -282,13 +283,13 @@ export function readinessOf(plan: Plan, units: readonly Unit[], id: string, allo
   const stateOf = (dep: string) => units.find((u) => u.id === dep)?.state;
   const waiting = task.deps.filter((dep) => !DONE_STATES.includes(stateOf(dep) ?? ""));
   if (waiting.length > 0) {
-    return { state: "waits", why: `等 ${waiting.map((dep) => `${dep}（${stateOf(dep) ? `现在 ${stateOf(dep)}` : "不在 units.tsv 里，重跑 orch plan"}）`).join("、")}到 verified` };
+    return { state: "waits", code: "DEPS_NOT_READY", why: `等 ${waiting.map((dep) => `${dep}（${stateOf(dep) ? `现在 ${stateOf(dep)}` : "不在 units.tsv 里，重跑 orch plan"}）`).join("、")}到 verified` };
   }
   if (plan.writers.has(id) && !allowOverlap) {
     const busy = units.filter((u) => u.id !== id && BUSY_STATES.includes(u.state) && plan.writers.has(u.id) && waitsFor(u.id));
     for (const other of busy) {
       const paths = sharedPaths(task, plan.tasks.find((t) => t.id === other.id)!);
-      if (paths.length > 0) return { state: "waits", why: `等 ${other.id} 到 verified：都改 ${paths.join("、")}` };
+      if (paths.length > 0) return { state: "waits", code: "FILES_BUSY", why: `等 ${other.id} 到 verified：都改 ${paths.join("、")}` };
     }
   }
   return { state: "ready" };

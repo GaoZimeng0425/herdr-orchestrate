@@ -41,7 +41,7 @@ export function nextStep(cfg: Config, s: RunState, units: string, task: string):
   }
   if (row.state === "review") {
     if (review?.recorded?.failed) return `评审者没评成：按 failure.md 处理，再 ${judge}`;
-    if (review?.recorded?.conclusion === "blocked") return `验证被环境挡住了，结论不算数：资源空出来后 ${judge}`;
+    if (review?.recorded?.conclusion === "blocked") return `验证被环境挡住了，结论不算数：资源空出来、或者把不够用的 verify_minutes 调大以后，${judge}`;
     if (review?.recorded?.conclusion === "stale") return `评审之后又有了新提交：${judge}`;
     return `没有有效的评审结论，也没人在评：${judge}`;
   }

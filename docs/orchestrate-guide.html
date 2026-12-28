@@ -369,7 +369,7 @@ orch config         # 在你的项目根目录运行，退出码 0 才算配好<
 <section id="trouble">
   <h2>卡住了怎么办</h2>
   <p>先记一条：<b>没动静不等于死了。</b>先看它的屏幕（<code>hc read &lt;地址&gt;</code>），确认退出了再重起，不然会有两个 agent 做同一件事。</p>
-  <p><code>orch</code> 出错时会在报错里写下一步。退出码的意思：</p>
+  <p><code>orch</code> 出错时，报错长这样：<code>orch spawn: [NO_SLOT] 本机已经有 3 个任务在途…</code>。方括号里说是哪一种错，后面说具体是哪个、下一步做什么。退出码的意思：</p>
   <div class="scroll"><table>
     <tr><th>退出码</th><th>意思</th><th>怎么办</th></tr>
     <tr><td>1</td><td>被规则拦下，或者配置、git 出错</td><td>照报错做。常见的是依赖没好、名额满了、写着 <code>STOP</code>、评审漏了验收点</td></tr>

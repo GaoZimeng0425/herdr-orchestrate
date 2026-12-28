@@ -1,4 +1,5 @@
-import { Exit, fullShaAt } from "./context";
+import { fullShaAt } from "./context";
+import { Exit } from "./errors";
 import { lastVerdict } from "./ledger";
 import { DONE_STATES, sharedPaths, type Plan, type Unit } from "./plan";
 import { mustAt, runAt, type Place } from "./remote";
@@ -72,7 +73,7 @@ const forTask = (place: Place): Advice => ({
 /** 去掉已经包含在别的里面的，剩下的才要合。 */
 function tips(place: Place, parts: readonly Part[], say: Advice): readonly Required<Part>[] {
   const lost = parts.filter((p) => !p.sha).map((p) => p.name);
-  if (lost.length > 0) throw new Exit(1, say.lost(lost));
+  if (lost.length > 0) throw new Exit("COMMIT_NOT_FOUND", say.lost(lost));
   const known = (parts as readonly Required<Part>[]).filter((p, i, all) => all.findIndex((q) => q.sha === p.sha) === i);
   return known.filter((p) => !known.some((q) => q !== p && isAncestor(place, p.sha, q.sha)));
 }
@@ -94,10 +95,10 @@ export function branchFrom(place: Place, dir: string, branch: string, parts: rea
     const files = runAt(place, ["git", "-C", dir, "diff", "--name-only", "--diff-filter=U"]).out.split("\n").filter(Boolean);
     dropBranch(place, dir, branch);
     // 没有冲突的文件，代码是合得上的，只是没提交成：加一个合并任务也没用
-    if (files.length === 0) throw new Exit(1, [
+    if (files.length === 0) throw new Exit("MERGE_REFUSED", [
       `合到 ${p.name} 时没有冲突，但 git 没提交成：${merged.err || merged.out}`,
       `多半是仓库的提交钩子拦下的。它不认「${message(p.name)}」这样的提交说明，就照它的格式在项目 .orch.toml 的 [defaults] 里写 merge_message（占位符 {task} {run}）；是别的原因，照上面的报错处理。弄好再来一次`,
     ].join("\n"));
-    throw new Exit(1, say.conflict([first!, ...rest], p, `冲突了：${files.join("、")}`));
+    throw new Exit("MERGE_CONFLICT", say.conflict([first!, ...rest], p, `冲突了：${files.join("、")}`));
   }
 }

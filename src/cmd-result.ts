@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import type { Args } from "./args";
 import { resolveRole, type Config } from "./config";
-import { Exit, HOME, fullShaAt, isReview, loadConfig, need, readOnlyIn, repoRoot } from "./context";
+import { HOME, fullShaAt, isReview, loadConfig, need, readOnlyIn, repoRoot } from "./context";
+import { describeError, describeFailure, Exit } from "./errors";
 import { fixLoopProblem } from "./fix-loop";
 import { fixingConflicts } from "./gate";
 import { unitRow, type Conclusion, type UnitRow } from "./ledger";
@@ -33,11 +34,11 @@ export function cmdResult(args: Args): void {
     const hash = Bun.hash(text).toString(36);
     const stale = w?.owes !== undefined && !w.recorded?.blocked && (hash === w.recorded?.hash || hash === w.ignored) && !writtenSince(`${dir}/${found}`, w.owes);
     if (stale) {
-      if (w.machine && writtenThere(placeFor(loadConfig(repo), repo, HOME, w.machine), `${dir}/${found}`, w.owes!)) throw new Exit(1, `本机的 ${dir}/${found} 还是上次读过的那份。${strayHint(s, w, task, roleName)}`);
+      if (w.machine && writtenThere(placeFor(loadConfig(repo), repo, HOME, w.machine), `${dir}/${found}`, w.owes!)) throw new Exit("RESULT_ON_OTHER_MACHINE", `本机的 ${dir}/${found} 还是上次读过的那份。${strayHint(s, w, task, roleName)}`);
       process.stdout.write("注意：这还是上次读过的那份，它还没交新的\n");
     }
     let parsed: unknown;
-    try { parsed = JSON.parse(text); } catch { throw new Exit(1, `结果文件不是合法 JSON：${dir}/${found}`); }
+    try { parsed = JSON.parse(text); } catch { throw new Exit("RESULT_BAD_FORMAT", `结果文件不是合法 JSON：${dir}/${found}`); }
     // 先看格式：task 对得上、outcome 是规定的取值；评审类的角色（守则是 reviewer.md）结果里带 verdict 和 findings，也先看格式。
     // 格式不对的只让它改格式、不改动结论，所以这一层放在最前面
     const cfg = loadConfig(repo);
@@ -48,7 +49,7 @@ export function cmdResult(args: Args): void {
     if (bad) {
       // 看过了：让它重写以后，orch wait 等的是改写后的
       if (s.tracked && w) updateState(repo, runName, (now) => withWorker(now, task, { ...(now.tasks[task]?.workers.find((x) => x.address === w.address) ?? w), told: `result:${hash}` }));
-      throw new Exit(1, [`结果文件格式不对：${dir}/${found}`, bad, `让这个 worker 按守则里的结果文件格式重写，结论不变只改格式：${tell(s, w, task, roleName, `结果文件格式不对，见 ${dir}/${found}`)}`].join("\n"));
+      throw new Exit("RESULT_BAD_FORMAT", [`结果文件格式不对：${dir}/${found}`, bad, `让这个 worker 按守则里的结果文件格式重写，结论不变只改格式：${tell(s, w, task, roleName, `结果文件格式不对，见 ${dir}/${found}`)}`].join("\n"));
     }
     // 再看内容：按评审校验的角色（result = "review"）对照它起跑时附上的验收点逐条核对，不合格的不能拿来判结论，让它补全；评错了提交的才重评。
     // 升级前起的评审 worker 没附验收点（账本里没有这一项），它的结果内容不查，和升级前一样
@@ -57,7 +58,7 @@ export function cmdResult(args: Args): void {
       const want = { acceptance: w.acceptance, sha: w.sha, fullSha: (sha: string) => fullShaAt(place, sha) };
       const problems = reviewProblems(parsed, want);
       if (problems.length > 0) {
-        throw new Exit(1, [
+        throw new Exit(otherCommit(parsed, want) ? "REVIEW_WRONG_COMMIT" : "REVIEW_INCOMPLETE", [
           `评审结果不合格，不能拿它裁定（${found}）：`,
           ...problems.map((x) => `- ${x}`),
           ...(s.tracked && !otherCommit(parsed, want) ? [amend(repo, s, w, task, found, hash, problems), "它已经不在了，或者补过还是不合格，再重评："] : ["打回重评："]),
@@ -75,7 +76,7 @@ export function cmdResult(args: Args): void {
     if (touched) {
       // 结论先不用，但要留一条：确认目录是别人动的以后，协调者靠它 orch accept
       const r = settle(repo, cfg, s, read, touched.conclusion);
-      throw new Exit(4, r?.conclusion ? `${touched.message}\n确认是别人改的、评审也没有要修的，运行 orch accept ${runName} ${task} --reason "<谁改的>" 才算通过` : touched.message);
+      throw new Exit(touched.conclusion === "tainted" ? "READONLY_DIR_CHANGED" : "READONLY_DIR_UNREADABLE", r?.conclusion ? `${touched.message}\n确认是别人改的、评审也没有要修的，运行 orch accept ${runName} ${task} --reason "<谁改的>" 才算通过` : touched.message);
     }
     const recorded = settle(repo, cfg, s, read, undefined);
     if (review && typeof review !== "string") {
@@ -84,11 +85,11 @@ export function cmdResult(args: Args): void {
       // 要修的结论出来后，看它是不是在打转、是不是到了轮数上限；是就退出 6，让协调者换做法，不提示 orch fix
       const whole = finalFixHint(s, task);
       const loop = review.judgement === "fix" && !whole ? fixLoopProblem(cfg, s, task, roleName, review, dir) : undefined;
-      if (loop) throw new Exit(6, loop);
+      if (loop) throw new Exit(loop.code, loop.message);
       if (recorded?.state === "fixing" && recorded.conclusion === "fix" && whole) process.stdout.write(`下一步：${whole}\n`);
       else if (recorded?.state === "fixing" && recorded.conclusion === "fix") {
         const conflicts = fixingConflicts(repo, runName, cfg, task);
-        process.stdout.write([...conflicts, `下一步：${conflicts.length > 0 ? "等到了再" : ""}运行 orch fix ${runName} ${task}，它把上面要修的写成文件发给原来的实现者；要补充、或哪条不用修，写进一个文件用 --note 带上`].join("\n") + "\n");
+        process.stdout.write([...conflicts.map(describeFailure), `下一步：${conflicts.length > 0 ? "等到了再" : ""}运行 orch fix ${runName} ${task}，它把上面要修的写成文件发给原来的实现者；要补充、或哪条不用修，写进一个文件用 --note 带上`].join("\n") + "\n");
       }
     } else {
       printRecorded(recorded, runName, task);
@@ -109,7 +110,7 @@ export function cmdResult(args: Args): void {
   const hint = strayAt
     ? strayHint(s, w, task, roleName)
     : "worker 还没写；hc read 看它的屏幕";
-  throw new Exit(1, `结果文件不在本机：${path}\n${hint}`);
+  throw new Exit(strayAt ? "RESULT_ON_OTHER_MACHINE" : "RESULT_MISSING", `结果文件不在本机：${path}\n${hint}`);
 }
 
 /** 少写了几栏的，让原来的评审者补上就行，不用从头再评一遍。缺什么写成文件，返回要跑的命令。 */
@@ -205,7 +206,7 @@ function readonlyProblem(task: string, role: string, w: Worker | undefined): { r
   try {
     after = snapshotAt(placeFor(loadConfig(repoRoot()), "", "", w.machine), w.worktree);
   } catch (e) {
-    return { conclusion: "unchecked", message: [`任务 ${task} 的 ${role} 是只读角色，但它的目录现在读不了，没法核对它改没改东西，这份结论先别用。`, `目录：${w.worktree}`, `原因：${e instanceof Error ? e.message : String(e)}`].join("\n") };
+    return { conclusion: "unchecked", message: [`任务 ${task} 的 ${role} 是只读角色，但它的目录现在读不了，没法核对它改没改东西，这份结论先别用。`, `目录：${w.worktree}`, `原因：${describeError(e)}`].join("\n") };
   }
   const diff = diffSnapshots(w.snapshot, after);
   if (!diff) return undefined;
@@ -258,7 +259,7 @@ export function cmdAccept(args: Args): void {
   const s = loadState(repo, runName);
   const seen = acceptable(repo, runName, task, readOnlyIn(cfg));
   if (seen.last && branchAt(cfg, s, task, seen.row, seen.last.head_sha) === "moved") {
-    throw new Exit(1, `评审的是 ${seen.last.head_sha.slice(0, 12)}，${seen.row.branch} 上已经有新提交，那个结论作废。对最新的提交重新起评审；评审轮数已经用完的，把剩下的另立任务，这个 orch mark 成 abandoned`);
+    throw new Exit("REVIEW_STALE", `评审的是 ${seen.last.head_sha.slice(0, 12)}，${seen.row.branch} 上已经有新提交，那个结论作废。对最新的提交重新起评审；评审轮数已经用完的，把剩下的另立任务，这个 orch mark 成 abandoned`);
   }
   acceptTask(repo, runName, task, reason, readOnlyIn(cfg), seen);
   showStage(s, task, "done");
@@ -267,12 +268,12 @@ export function cmdAccept(args: Args): void {
 
 export function cmdMark(args: Args): void {
   const [runName, task, mark] = [need(args.pos[0], "run"), need(args.pos[1], "task"), need(args.pos[2], MARKS.join(" / "))];
-  if (!MARKS.includes(mark as Mark)) throw new Exit(64, `只能记成 ${MARKS.join(" / ")}，现在是 ${mark}。verified 由 orch result 或 orch accept 记`);
+  if (!MARKS.includes(mark as Mark)) throw new Exit("BAD_ARGS", `只能记成 ${MARKS.join(" / ")}，现在是 ${mark}。verified 由 orch result 或 orch accept 记`);
   const repo = repoRoot();
   markTask(repo, runName, task, mark as Mark);
   const stage: Partial<Record<Mark, string>> = { failed: "failed", abandoned: "已放弃", fixing: "修复", ready: "重开" };
   const shown = stage[mark as Mark];
   if (shown) showStage(loadState(repo, runName), task, shown);
   const conflicts = mark === "fixing" ? fixingConflicts(repo, runName, loadConfig(repo), task) : [];
-  process.stdout.write([`${task} 记成 ${mark}`, ...conflicts].join("\n") + "\n");
+  process.stdout.write([`${task} 记成 ${mark}`, ...conflicts.map(describeFailure)].join("\n") + "\n");
 }

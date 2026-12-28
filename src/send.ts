@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import type { Config } from "./config";
-import { Exit } from "./context";
+import { Exit } from "./errors";
 import { readiness, type TerminalInfo } from "./ready";
 import type { Worker } from "./state";
 import { run } from "./sys";
@@ -30,12 +30,12 @@ export function sendText(address: string, message: string): Sent {
 /** 发之前看它还在不在、能不能收消息。again 是处理完要重跑的命令；gone 是它不在了怎么办。 */
 export function checkAlive(w: Worker, again: string, gone: string): void {
   const got = run(["hc", "get", "--json", w.address]);
-  if (got.code !== 0 && got.code !== 3) throw new Exit(3, `查不到 ${w.address} 的状态，没有发，不要当它退出了：${got.err || got.out}`);
+  if (got.code !== 0 && got.code !== 3) throw new Exit("WORKER_STATE_UNKNOWN", `查不到 ${w.address} 的状态，没有发，不要当它退出了：${got.err || got.out}`);
   const state = got.code === 3 ? "exited" : readiness(JSON.parse(got.out) as TerminalInfo);
-  if (state === "exited") throw new Exit(3, `${w.address} 已经退出，没有发。${gone}`);
+  if (state === "exited") throw new Exit("WORKER_EXITED", `${w.address} 已经退出，没有发。${gone}`);
   const screen = () => `\n--- 屏幕 ---\n${run(["hc", "read", "--lines", "0", w.address]).out}`;
-  if (state === "blocked") throw new Exit(2, `${w.address} 卡在对话框或提问上，没有发。处理完再运行一次 ${again}${screen()}`);
-  if (state === "error") throw new Exit(3, `${w.address} 出错了，没有发。看清原因，能恢复就处理完再运行一次 ${again}；不能恢复的，${gone}${screen()}`);
+  if (state === "blocked") throw new Exit("WORKER_BLOCKED", `${w.address} 卡在对话框或提问上，没有发。处理完再运行一次 ${again}${screen()}`);
+  if (state === "error") throw new Exit("WORKER_ERROR", `${w.address} 出错了，没有发。看清原因，能恢复就处理完再运行一次 ${again}；不能恢复的，${gone}${screen()}`);
 }
 
 /** 写成 briefs/<task>-<kind><n>.md。上一份内容一样（上次没发成）就接着用它。 */

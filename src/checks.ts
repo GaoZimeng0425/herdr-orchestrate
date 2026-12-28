@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { SKILL_DIR } from "./context";
-import { endFile, endOf, stopTree, type End, type Ended } from "./limited";
+import { describeFailure, type Failure } from "./errors";
+import { endFile, endOf, stopTree, type Ended } from "./limited";
 import { alive, stillRuns } from "./proc";
 import { diffSnapshots, type SnapshotDiff } from "./snapshot";
 import { loadState, updateState, withTask, type Check, type Checking, type RunState, type TaskState, type Worker } from "./state";
@@ -34,14 +35,24 @@ export const checksAt = (s: RunState, task: string, sha: string): readonly Check
 
 const logs = (cs: readonly Check[]): string => cs.map((c) => c.log).join("、");
 
-/** 这个提交上跑过什么、过没过，一条命令一行。先红后绿的把红的也写上，不然时红时绿就被盖住了。 */
-export function ranLines(s: RunState, task: string, sha: string): readonly string[] {
-  return [...Map.groupBy(checksAt(s, task, sha), (c) => c.cmd)].map(([cmd, runs]) => {
+/** 这一遍为什么没过。加上原因之前记的，只知道没过。 */
+export const failureIn = (c: Check): Failure => c.error ?? { code: "VERIFY_FAILED", message: "没过" };
+
+/** 时限后来调大了，之前超时的那遍就说明不了什么：不算次数，也不告诉评审者。 */
+export const outdated = (c: Check, minutes: number): boolean => failureIn(c).code === "VERIFY_TIMED_OUT" && c.minutes !== undefined && c.minutes < minutes;
+
+/** 没过的几遍各是什么原因，一样的合在一起说。 */
+export const whyRed = (red: readonly Check[]): string => [...Map.groupBy(red, (c) => describeFailure(failureIn(c)))]
+  .map(([why, same]) => `${why}${same.length > 1 ? `（${same.length} 次）` : ""}，输出在 ${logs(same)}`).join("；");
+
+/** 这个提交上跑过什么、过没过，一条命令一行。先红后绿的把红的也写上，不然时红时绿就被盖住了。minutes 是现在的时限。 */
+export function ranLines(s: RunState, task: string, sha: string, minutes: number): readonly string[] {
+  return [...Map.groupBy(checksAt(s, task, sha).filter((c) => !outdated(c, minutes)), (c) => c.cmd)].map(([cmd, runs]) => {
     const what = cmd.replace(/\s+/g, " ");
     const red = runs.filter((c) => !c.passed);
     const ok = runs.find((c) => c.passed);
-    if (!ok) return `没过（跑了 ${red.length} 次）：${what}。输出在 ${logs(red)}`;
-    return `过了，不用重跑：${what}。输出在 ${ok.log}${red.length > 0 ? `。过之前有 ${red.length} 次没过，输出在 ${logs(red)}：看红的是哪几条，按守则「红了的测试」判` : ""}`;
+    if (!ok) return `还没有过：${what}。${whyRed(red)}`;
+    return `过了，不用重跑：${what}。输出在 ${ok.log}${red.length > 0 ? `。之前 ${red.length} 次没有过：${whyRed(red)}。有红的，看是哪几条，按守则「红了的测试」判` : ""}`;
   });
 }
 
@@ -50,22 +61,28 @@ export const updateTask = (repo: string, run: string, task: string, change: (t: 
   updateState(repo, run, (now) => (now.tasks[task] ? withTask(now, task, change(now.tasks[task])) : now));
 
 /** 这一遍了结了：有结果的记进账本。几个人一起等的，只记一次；返回记下的那条，没有就是不算数。 */
-function settle(repo: string, run: string, task: string, job: Checking, end: End | undefined): Check | undefined {
+function settle(repo: string, run: string, task: string, job: Checking, ended: Ended | undefined): Check | undefined {
   const mine = (c: { readonly log: string } | undefined) => c?.log === job.log;
   const checks = updateTask(repo, run, task, ({ checking, ...t }) => ({
     ...t,
     ...(checking && !mine(checking) ? { checking } : {}),
-    ...(end && !t.checks?.some(mine) ? { checks: [...(t.checks ?? []), { sha: job.sha, cmd: job.cmd, log: job.log, passed: end === "passed" }] } : {}),
+    ...(ended && !t.checks?.some(mine) ? { checks: [...(t.checks ?? []), { sha: job.sha, cmd: job.cmd, log: job.log, minutes: job.minutes, passed: ended.error === null, ...(ended.error ? { error: ended.error } : {}) }] } : {}),
   })).tasks[task]?.checks;
   rmSync(endFile(job.log), { force: true });
   return checks?.find(mine);
 }
 
-/** 跑完了（或者没跑完就没了）的一遍：记进账本。跑完时目录变了的不算数，返回变了什么。 */
+/**
+ * 跑完了（或者没跑完就没了）的一遍：记进账本。跑完时目录变了的，过了也不算数，返回变了什么。
+ * 没过的，只是目录里多了、少了文件，照样记：多半是测试留下的，尤其是到时限停掉、来不及收拾的。换了提交的不记，说不清是哪个提交红了。
+ */
 export function conclude(repo: string, run: string, task: string, job: Checking, ended: Ended | undefined): { readonly check?: Check; readonly moved?: SnapshotDiff } {
   // 开始跑的时候目录是干净的，不干净的 orch check 当时就拦下了
   const moved = ended && diffSnapshots({ head: job.sha, dirty: [] }, ended.after);
-  return { check: settle(repo, run, task, job, moved ? undefined : ended?.end), moved };
+  const red = moved && ended.error && moved.headFrom === moved.headTo ? ended.error : undefined;
+  const left = moved ? [...moved.appeared, ...moved.vanished].join("、") : "";
+  const counts = red ? { ...ended!, error: { ...red, message: `${red.message}；目录和跑之前不一样：${left}` } } : moved ? undefined : ended;
+  return { check: settle(repo, run, task, job, counts), moved };
 }
 
 /**

@@ -749,6 +749,78 @@ test("a changed goal on the same code sends only the goals that changed back to 
   expect(brief).toContain("代码没变");
 });
 
+test("goals are matched with last time's by what they say, not by their number", () => {
+  setup();
+  const two = [task("A", "true"), task("B", "true")];
+  const goal = (id: string, text: string) => `[[acceptance]]\nid = "${id}"\ntext = "${text}"\ntasks = ["A"]\n`;
+  plan(goal("G1", "能登录"), goal("G2", "能退出"), ...two);
+  finish("A");
+  finish("B");
+  verify();
+  rig.put(".orch/r/results/final-reviewer-1.json", JSON.stringify({ task: "final", role: "reviewer", outcome: "succeeded", verdict: "live-verified", head_sha: finalSha(), findings: [], coverage: [1, 2].map((n) => ({ n, status: "pass", evidence: "走了一遍" })) }));
+  rig.orch("result", "r", "final", "reviewer");
+  plan(goal("G1", "能登录"), goal("G3", "记住我"), goal("G2", "能退出"), ...two);
+  expect(verify().err).toBe("");
+  const brief = rig.store("briefs/final-2.md");
+  expect(brief).toContain("第 1 条就是上次的第 1 条，第 3 条就是上次的第 2 条");
+  expect(brief).toMatch(/上次没有、或者改过文字的：第 2 条/);
+});
+
+test("where nobody wrote down what the goals said last time, the reviewer is told to go by the text", () => {
+  setup();
+  const two = [task("A", "true"), task("B", "true")];
+  plan(GOALS, ...two);
+  finish("A");
+  finish("B");
+  verify();
+  verdict("final", 1, finalSha());
+  rig.editRun((s) => {
+    const tasks = s.tasks as Record<string, { workers: Record<string, unknown>[] }>;
+    return { ...s, tasks: { ...tasks, final: { ...tasks.final, workers: tasks.final!.workers.map(({ acceptance: _, ...w }) => w) } } };
+  });
+  plan(GOALS, '[[acceptance]]\nid = "G2"\ntext = "退出后看不到"\ntasks = ["A"]\n', ...two);
+  expect(verify().err).toBe("");
+  expect(rig.store("briefs/final-2.md")).toContain("按文字对，编号可能变了");
+  expect(rig.store("briefs/final-2.md")).not.toContain("就是上次的第");
+});
+
+test("what stops the overall review is reported under its own name", () => {
+  setup();
+  plan(GOALS, task("A", "true"), task("B", "true"));
+  finish("A");
+  finish("B");
+  rig.put(".orch/r/standing.md", `STOP: 登录坏了\n${rig.store("standing.md")}`);
+  expect(verify().err).toStartWith("orch verify: [STOPPED] ");
+});
+
+test("a setup that fails is not taken for a red test", () => {
+  setup();
+  rig.put(".orch/r/plan.toml", `goal = "都做完"\nsetup = "exit 4"\n${task("A", "true")}${task("B", "true")}`);
+  expect(rig.plan().err).toBe("");
+  finish("A");
+  finish("B");
+  expect(verify().err).toStartWith("orch verify: [SETUP_FAILED] ");
+});
+
+test("a review that was blocked is not pointed at as the last one, even on the same commit", () => {
+  setup();
+  const two = [task("A", "true"), task("B", "true")];
+  plan(GOALS, ...two);
+  finish("A");
+  finish("B");
+  verify();
+  verdict("final", 1, finalSha());
+  plan(GOALS, '[[acceptance]]\nid = "G2"\ntext = "退出后看不到"\ntasks = ["A"]\n', ...two);
+  verify();
+  rig.put(".orch/r/results/final-reviewer-2.json", JSON.stringify({ task: "final", role: "reviewer", outcome: "succeeded", verdict: "verifier-blocked", head_sha: finalSha(), findings: [], coverage: [1, 2].map((n) => ({ n, status: "unverifiable", reason: "没有设备" })) }));
+  rig.orch("result", "r", "final", "reviewer");
+  expect(rig.ledger().at(-1)?.conclusion).toBe("blocked");
+  expect(verify().err).toBe("");
+  const brief = rig.store("briefs/final-3.md");
+  expect(brief).toContain("results/final-reviewer-1.json");
+  expect(brief).not.toContain("results/final-reviewer-2.json");
+});
+
 test("an overall review that never got to judge is not leaned on", () => {
   setup();
   plan(GOALS, task("A", "true"), task("B", "true"));

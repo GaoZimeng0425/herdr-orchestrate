@@ -1,11 +1,12 @@
 import type { Landing } from "./config";
+import { Exit } from "./errors";
 
 /** 编排级别：只决定人参与多少，与 worker、协调者的 Claude Code 权限模式无关。 */
 export const RUN_MODES = ["plan", "auto", "bypass"] as const;
 export type RunMode = (typeof RUN_MODES)[number];
 
 export function parseRunMode(value: string): RunMode {
-  if (!RUN_MODES.includes(value as RunMode)) throw new Error(`级别只能是 ${RUN_MODES.join(" / ")}，现在是 ${JSON.stringify(value)}`);
+  if (!RUN_MODES.includes(value as RunMode)) throw new Exit("BAD_ARGS", `级别只能是 ${RUN_MODES.join(" / ")}，现在是 ${JSON.stringify(value)}`);
   return value as RunMode;
 }
 

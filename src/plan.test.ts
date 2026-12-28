@@ -179,14 +179,14 @@ describe("readinessOf", () => {
   });
 
   test("a task waits for its dependencies, and says what each is now", () => {
-    expect(readinessOf(p, [unit("a", "running")], "b", false)).toEqual({ state: "waits", why: "等 a（现在 running）到 verified" });
-    expect(readinessOf(p, [], "b", false)).toEqual({ state: "waits", why: "等 a（不在 units.tsv 里，重跑 orch plan）到 verified" });
+    expect(readinessOf(p, [unit("a", "running")], "b", false)).toEqual({ state: "waits", code: "DEPS_NOT_READY", why: "等 a（现在 running）到 verified" });
+    expect(readinessOf(p, [], "b", false)).toEqual({ state: "waits", code: "DEPS_NOT_READY", why: "等 a（不在 units.tsv 里，重跑 orch plan）到 verified" });
     expect(readinessOf(p, [unit("a", "verified")], "b", false)).toEqual({ state: "ready" });
     expect(readinessOf(p, [unit("a", "landed")], "b", false)).toEqual({ state: "ready" });
   });
 
   test("a task that would edit files a busy task is editing waits for it", () => {
-    expect(readinessOf(p, [unit("c", "fixing")], "a", false)).toEqual({ state: "waits", why: "等 c 到 verified：都改 shared/" });
+    expect(readinessOf(p, [unit("c", "fixing")], "a", false)).toEqual({ state: "waits", code: "FILES_BUSY", why: "等 c 到 verified：都改 shared/" });
   });
 
   test("it does not wait for itself, for a finished task, or when told to allow the overlap", () => {
@@ -196,7 +196,7 @@ describe("readinessOf", () => {
   });
 
   test("a read-only task waits for dependencies only", () => {
-    expect(readinessOf(p, [unit("a", "running"), unit("look", "ready", { deps: ["a"] })], "look", false)).toEqual({ state: "waits", why: "等 a（现在 running）到 verified" });
+    expect(readinessOf(p, [unit("a", "running"), unit("look", "ready", { deps: ["a"] })], "look", false)).toEqual({ state: "waits", code: "DEPS_NOT_READY", why: "等 a（现在 running）到 verified" });
     // c 在跑、也在改 shared/，但 look 只读，不跟它抢
     expect(readinessOf(p, [unit("a", "verified"), unit("c", "running")], "look", false)).toEqual({ state: "ready" });
   });

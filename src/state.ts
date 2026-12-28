@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import type { CommandAnswer } from "./asks";
 import type { DesignState } from "./design";
+import { Exit, type Failure } from "./errors";
 import { replaceFile, withLock } from "./lock";
 import type { RunMode } from "./mode";
 import type { Proc } from "./proc";
@@ -74,11 +75,15 @@ export interface Check {
   readonly sha: string;
   readonly cmd: string;
   readonly log: string;
+  /** 最多让它跑这么多分钟。旧账本没记 */
+  readonly minutes?: number;
   readonly passed: boolean;
+  /** 没过的是哪一种、怎么了。旧账本没记，见 failureIn */
+  readonly error?: Failure;
 }
 
 /** 正在跑的 orch check：跑命令的那个进程，和它跑的是什么。运行 orch check 的人先被杀了，命令还会接着跑完，再来的照这个接着等。 */
-export interface Checking extends Proc, Omit<Check, "passed"> {
+export interface Checking extends Proc, Omit<Check, "passed" | "error"> {
   readonly dir: string;
   /** 再怎么也该停了的时刻。认不准进程的时候（started 是空的）靠它不死等 */
   readonly until: number;
@@ -157,8 +162,12 @@ const statePath = (repo: string, run: string) => `${storeDir(repo, run)}/run.jso
 
 export function loadState(repo: string, run: string): RunState {
   const p = statePath(repo, run);
-  if (!existsSync(p)) throw new Error(`没有找到编排 ${run}：先运行 orch init ${run}`);
-  return JSON.parse(readFileSync(p, "utf8")) as RunState;
+  if (!existsSync(p)) throw new Exit("NO_RUN", `没有找到编排 ${run}：先运行 orch init ${run}`);
+  try {
+    return JSON.parse(readFileSync(p, "utf8")) as RunState;
+  } catch (e) {
+    throw new Exit("LEDGER_BROKEN", `账本 ${p} 读不懂：${e instanceof Error ? e.message : String(e)}。它只由 orch 写，看看是谁改过；修不好就告诉用户`);
+  }
 }
 
 export function saveState(s: RunState): void {

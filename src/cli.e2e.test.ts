@@ -169,3 +169,19 @@ test("workers start without the tool that launches sub-agents", () => {
   expect(spawnA("r").code).toBe(0);
   expect(rig.hcCalls()).toContain("--disallowedTools=Agent");
 });
+
+test("a mistake outside orch is named, not blamed on orch", () => {
+  rig.orch("init", "r", "--mode", "auto", "--design", "light");
+  const good = rig.sh(["cat", ".orch.toml"]).out;
+  rig.put(".orch.toml", "[defaults\n");
+  expect(rig.orch("config").err).toMatch(/\[BAD_CONFIG\] .*\/repo\/\.orch\.toml/);
+  rig.put(".orch.toml", good);
+  rig.put(".orch/r/plan.toml", 'goal = "g"\n[[tasks]]\nid = "A"\ntitle = "x"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = "true"\n');
+  rig.plan();
+  expect(rig.orch("spawn", "r", "A", "implementer", "--brief", ".orch", "--title", "x").err).toContain("[FILE_NOT_FOUND]");
+  rig.put(".orch/r/briefs/A-1.md", "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
+  // 没装 hc 的机器
+  expect(rig.sh(["env", `PATH=${process.execPath.replace(/\/[^/]+$/, "")}:/usr/bin:/bin`, rig.orchPath, "spawn", "r", "A", "implementer", "--brief", ".orch/r/briefs/A-1.md", "--title", "x"]).err).toMatch(/\[COMMAND_FAILED\] .*hc/);
+  rig.put(".orch/r/run.json", "{");
+  expect(rig.orch("ready", "r").err).toMatch(/\[LEDGER_BROKEN\] .*run\.json/);
+});

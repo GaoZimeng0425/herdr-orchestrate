@@ -1,6 +1,7 @@
 import type { CommandAsk, Config } from "./config";
 import { withProjectCommands } from "./config";
-import { Exit, loadConfig } from "./context";
+import { loadConfig } from "./context";
+import { Exit } from "./errors";
 import type { ModeSource } from "./mode";
 import type { RunState } from "./state";
 import { run } from "./sys";
@@ -29,7 +30,7 @@ const question = (cfg: Config): string => [
 export function mustBeOwnLedger(repo: string, runName: string): void {
   const dir = `.orch/${runName}`;
   if (run(["git", "-C", repo, "ls-files", "--", dir]).out === "") return;
-  throw new Exit(1, `${dir} 提交进了仓库：账本里记着用户的答复，跟着代码来的不算数。换一个 run 名；确认是自己的，运行 git rm -r --cached ${dir} 再来`);
+  throw new Exit("LEDGER_COMMITTED", `${dir} 提交进了仓库：账本里记着用户的答复，跟着代码来的不算数。换一个 run 名；确认是自己的，运行 git rm -r --cached ${dir} 再来`);
 }
 
 function modeQuestion(cfg: Config, source: ModeSource | undefined): readonly string[] {
@@ -51,21 +52,21 @@ export interface Given {
 
 /** orch init 带来的答复，或者账本里记着的。还有没问的就一次说全，不建账本。 */
 export function answersFor(cfg: Config, { modeSource, command: given, before, designOpen }: Given): CommandAnswer | undefined {
-  if (given !== undefined && !["yes", "no"].includes(given)) throw new Exit(64, `--project-command 只能是 yes（用户同意用项目的启动命令）或 no（用自己的），现在是 ${JSON.stringify(given)}`);
-  if (given !== undefined && cfg.asks.commands.length === 0) throw new Exit(64, "项目没有想换启动命令，不用带 --project-command");
+  if (given !== undefined && !["yes", "no"].includes(given)) throw new Exit("BAD_ARGS", `--project-command 只能是 yes（用户同意用项目的启动命令）或 no（用自己的），现在是 ${JSON.stringify(given)}`);
+  if (given !== undefined && cfg.asks.commands.length === 0) throw new Exit("BAD_ARGS", "项目没有想换启动命令，不用带 --project-command");
   const answer = given !== undefined ? { use: given === "yes", commands: plain(cfg.asks.commands) } : before;
   const open = [
     ...modeQuestion(cfg, modeSource),
     ...(designOpen ? ["缺少 --design deep|light：问用户这次的技术方案想参与多深（见 references/design.md）"] : []),
     ...(answered(cfg, answer) ? [] : [`${question(cfg)}\n  同意就带上 --project-command yes，不同意带 --project-command no`]),
   ];
-  if (open.length > 0) throw new Exit(64, `先问用户，再运行一次：\n${open.join("\n")}`);
+  if (open.length > 0) throw new Exit("ASK_USER_FIRST", `先问用户，再运行一次：\n${open.join("\n")}`);
   return answer;
 }
 
 /** 起 worker 用的配置：项目的启动命令，用户同意过这一条才用。 */
 export function launchConfig(repo: string, s: RunState): Config {
   const cfg = loadConfig(repo);
-  if (!answered(cfg, s.projectCommand)) throw new Exit(1, `没有起 worker。${question(cfg)}\n  问完运行 orch init ${s.run} --project-command yes（或 no），再用 orch spawn 起。orch wait 自动起评审时被拦的，也要你自己起`);
+  if (!answered(cfg, s.projectCommand)) throw new Exit("COMMAND_NOT_APPROVED", `没有起 worker。${question(cfg)}\n  问完运行 orch init ${s.run} --project-command yes（或 no），再用 orch spawn 起。orch wait 自动起评审时被拦的，也要你自己起`);
   return s.projectCommand?.use ? withProjectCommands(cfg) : cfg;
 }

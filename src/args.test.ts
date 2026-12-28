@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { parseArgs, UsageError } from "./args";
+import { parseArgs } from "./args";
+import { Exit } from "./errors";
 
 const spec = { pos: 1, opts: ["brief", "skill"], bools: ["dry-run"] };
 
@@ -18,9 +19,9 @@ describe("parseArgs", () => {
   });
 
   test("a misspelt flag is refused and the known ones are listed", () => {
-    expect(() => parseArgs(["r", "--dryrun"], spec)).toThrow(UsageError);
+    expect(() => parseArgs(["r", "--dryrun"], spec)).toThrow(Exit);
     expect(() => parseArgs(["r", "--dryrun"], spec)).toThrow(/--dryrun.*--dry-run/);
-    expect(() => parseArgs(["r", "--dry-run=true"], spec)).toThrow(UsageError);
+    expect(() => parseArgs(["r", "--dry-run=true"], spec)).toThrow(Exit);
   });
 
   test("an option without its value is refused", () => {

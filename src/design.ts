@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { Exit } from "./errors";
 import { storeDir, type RunState } from "./state";
 
 // 技术方案（.orch/<run>/design.md）：协调者和用户定好以后写，orch design 校验并记下定的是哪一版。
@@ -9,7 +10,7 @@ export const DEPTHS = ["deep", "light"] as const;
 export type Depth = (typeof DEPTHS)[number];
 
 export function parseDepth(value: string): Depth {
-  if (!DEPTHS.includes(value as Depth)) throw new Error(`--design 只能是 deep（深参与）或 light（浅参与），现在是 ${JSON.stringify(value)}`);
+  if (!DEPTHS.includes(value as Depth)) throw new Exit("BAD_ARGS", `--design 只能是 deep（深参与）或 light（浅参与），现在是 ${JSON.stringify(value)}`);
   return value as Depth;
 }
 

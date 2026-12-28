@@ -1,6 +1,7 @@
 import type { Args } from "./args";
-import { Exit, loadConfig, loadPlan, loadUnits, need, repoRoot, unitsText } from "./context";
+import { loadConfig, loadPlan, loadUnits, need, repoRoot, unitsText } from "./context";
 import { changedParts, designPath, designProblems, parseDesign, readDesign, settledOf, type Part } from "./design";
+import { Exit } from "./errors";
 import { unitRow } from "./ledger";
 import { BUSY_STATES, DONE_STATES } from "./plan";
 import { viaOf, whereIs } from "./send";
@@ -26,13 +27,13 @@ export function cmdDesign(args: Args): void {
   const runName = need(args.pos[0], "run");
   const repo = repoRoot();
   const s = loadState(repo, runName);
-  if (!s.design) throw new Exit(1, `编排 ${runName} 是加这一步之前建的，不用定方案，照常 orch spawn。用户要改成先定方案的，才运行 orch init ${runName} --design <deep|light>：之后每个还要起的任务，都得在 design.md 里有一节`);
+  if (!s.design) throw new Exit("DESIGN_NOT_USED", `编排 ${runName} 是加这一步之前建的，不用定方案，照常 orch spawn。用户要改成先定方案的，才运行 orch init ${runName} --design <deep|light>：之后每个还要起的任务，都得在 design.md 里有一节`);
   const plan = loadPlan(repo, runName);
   const path = designPath(repo, runName);
   const text = readDesign(repo, runName);
   const d = parseDesign(text);
   const problems = designProblems(d, plan.tasks.filter((t) => plan.writers.has(t.id)).map((t) => t.id), plan.tasks.map((t) => t.id));
-  if (problems.length > 0) throw new Exit(1, [`${path} 有 ${problems.length} 处问题，改完再运行一次（格式见 references/design.md）：`, ...problems.map((p) => `  - ${p}`)].join("\n"));
+  if (problems.length > 0) throw new Exit("BAD_DESIGN", [`${path} 有 ${problems.length} 处问题，改完再运行一次（格式见 references/design.md）：`, ...problems.map((p) => `  - ${p}`)].join("\n"));
 
   const settled = settledOf(text, d);
   const changed = changedParts(s.design.settled, settled, d);

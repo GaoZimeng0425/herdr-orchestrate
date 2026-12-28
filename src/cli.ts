@@ -1,4 +1,4 @@
-import { parseArgs, UsageError, type Args, type ArgSpec } from "./args";
+import { parseArgs, type Args, type ArgSpec } from "./args";
 import { cmdCheck } from "./cmd-check";
 import { cmdDesign } from "./cmd-design";
 import { cmdFix, cmdTell } from "./cmd-fix";
@@ -8,7 +8,8 @@ import { cmdDeliver, cmdSpawn } from "./cmd-spawn";
 import { cmdVerify } from "./cmd-verify";
 import { cmdWait } from "./cmd-wait";
 import { closeFinished } from "./close";
-import { Exit, repoRoot } from "./context";
+import { repoRoot } from "./context";
+import { CODES, describeError, describeFailure, exitOf } from "./errors";
 import { workerRefusal } from "./ready";
 
 const USAGE = `orch：编排模式的固定步骤
@@ -59,9 +60,10 @@ const USAGE = `orch：编排模式的固定步骤
   orch verify <run>                             整体验证：任务都有结局以后，把评审通过的和当前主线合到分支 final 上，跑每个任务的 verify（计划写了总的 verify 就只跑它）；
                                                 都过了再起评审，逐条核对计划里的整体验收标准。合不拢、没过的写明怎么办；再运行一次接着上次的做
   orch check <run> <task> [--repo <仓库>]        实现者在最后的提交上跑计划里这个任务的 verify，由 orch 记下提交号、过没过和输出；
-                                                过了的同一个提交不再跑，评审者也看得到；中途断了再运行一次，接着等原来那遍，不另跑一份。唯一一条能在 worker 里运行的命令，起它时会把整条命令给它
+                                                过了的同一个提交不再跑，评审者也看得到；没过满 2 次也不再跑整条，改了代码重新算；中途断了再运行一次，接着等原来那遍，不另跑一份。唯一一条能在 worker 里运行的命令，起它时会把整条命令给它
   orch clean <run> [--dry-run]                  关掉剩下的 worker、删干净的 worktree
 
+报错的样子：orch <命令>: [CODE] 具体是哪个、下一步做什么。CODE 说是哪一种错，全表和每一种的意思在 src/errors.ts。
 退出码：0 成功；1 错误；2 worker 卡在对话框（按提示处理）；3 未就绪或送达未确认；4 只读角色改了目录，或目录核对不了；
         5 在 worker 里运行（worker 不向下派工，只能用 orch check）；6 修复在打转，或评审到了轮数上限；64 参数错误`;
 
@@ -92,12 +94,17 @@ const FOR_WORKERS = ["check"];
 export function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): number {
   const refused = FOR_WORKERS.includes(argv[0] ?? "") ? undefined : workerRefusal(env);
   if (refused) {
-    process.stderr.write(`orch: ${refused}\n`);
-    return 5;
+    process.stderr.write(`orch: ${describeFailure({ code: "IN_WORKER", message: refused })}\n`);
+    return CODES.IN_WORKER;
   }
   const [cmd, ...rest] = argv;
   const command = cmd ? COMMANDS[cmd] : undefined;
-  if (!command) { process.stdout.write(USAGE + "\n"); return cmd && cmd !== "help" && cmd !== "--help" ? 64 : 0; }
+  if (!command) {
+    process.stdout.write(USAGE + "\n");
+    if (!cmd || cmd === "help" || cmd === "--help") return 0;
+    process.stderr.write(`orch: ${describeFailure({ code: "BAD_ARGS", message: `没有 ${cmd} 这个命令，有哪些见上面` })}\n`);
+    return CODES.BAD_ARGS;
+  }
   const code = attempt(cmd!, () => command.run(parseArgs(rest, command.spec)));
   if (code !== 64 && CLOSES.includes(cmd!)) sweep(cmd!, rest, code === 0);
   return code;
@@ -113,7 +120,7 @@ function sweep(cmd: string, rest: readonly string[], ok: boolean): void {
     if (closed.length > 0 && cmd !== "spawn") process.stdout.write(`活干完了，已经关掉：${closed.join("、")}\n`);
   } catch (e) {
     // 命令自己已经报了错（比如没有这个编排），不再跟着报一遍
-    if (ok) process.stderr.write(`orch ${cmd}: 关掉干完活的 worker 没成，下次再试：${e instanceof Error ? e.message : String(e)}\n`);
+    if (ok) process.stderr.write(`orch ${cmd}: 关掉干完活的 worker 没成，下次再试：${describeError(e)}\n`);
   }
 }
 
@@ -122,8 +129,7 @@ function attempt(cmd: string, body: () => void): number {
     body();
     return 0;
   } catch (e) {
-    process.stderr.write(`orch ${cmd}: ${e instanceof Error ? e.message : String(e)}\n`);
-    if (e instanceof UsageError) return 64;
-    return e instanceof Exit ? e.code : 1;
+    process.stderr.write(`orch ${cmd}: ${describeError(e)}\n`);
+    return exitOf(e);
   }
 }

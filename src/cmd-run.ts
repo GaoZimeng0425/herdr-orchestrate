@@ -4,7 +4,8 @@ import { answersFor, mustBeOwnLedger } from "./asks";
 import { mainLine } from "./base";
 import { resolveRole, resolveSkills, type Config } from "./config";
 import { DESIGN_TEMPLATE, designHold, parseDepth, type DesignState } from "./design";
-import { Exit, HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, stopLine, unitsText } from "./context";
+import { HOME, loadConfig, loadPlan, loadUnits, need, planProblems, repoRoot, skillsAt, stopLine, unitsText } from "./context";
+import { Exit } from "./errors";
 import { deciding, limitOf, occupied, startingIn, withStarting } from "./gate";
 import { hintsFor } from "./hints";
 import { LEDGER_HEADER } from "./ledger";
@@ -40,9 +41,9 @@ export function cmdConfig(): void {
   const machines = checkMachines(cfg);
   process.stdout.write(JSON.stringify({ asks: cfg.asks, hints: hintsFor(cfg), defaults: cfg.defaults, roles, coordinator, machines }, null, 2) + "\n");
   const missing = [...Object.values(roles).flatMap((r) => r.required.missing), ...coordinator.missing];
-  if (missing.length > 0) throw new Exit(1, `必需的 skill 找不到：${[...new Set(missing)].join(", ")}`);
+  if (missing.length > 0) throw new Exit("SKILL_NOT_FOUND", `必需的 skill 找不到：${[...new Set(missing)].join(", ")}`);
   const broken = Object.values(machines).flatMap((m) => m.problems);
-  if (broken.length > 0) throw new Exit(1, `机器配置有问题：\n${broken.join("\n")}`);
+  if (broken.length > 0) throw new Exit("BAD_MACHINE", `机器配置有问题：\n${broken.join("\n")}`);
 }
 
 function checkMachines(cfg: Config) {
@@ -57,14 +58,6 @@ function checkMachines(cfg: Config) {
     const missing = Object.values(roles).flatMap((s) => s.missing.map((n) => `${name}：那台找不到 skill ${n}`));
     return [name, { ...cfg.machines[name], repo: place.repo, roles, problems: [...new Set(missing)] }];
   }));
-}
-
-function runModeArg<T>(pick: () => T): T {
-  try {
-    return pick();
-  } catch (e) {
-    throw new Exit(64, e instanceof Error ? e.message : String(e));
-  }
 }
 
 /** 换了协调者：还没交结果的 worker 多半跟着原来的终端一起结束了，记下来，以后重派不算它失败。 */
@@ -86,9 +79,9 @@ export function cmdInit(args: Args): void {
   const dir = storeDir(repo, runName);
   mustBeOwnLedger(repo, runName);
   const prev = existsSync(`${dir}/run.json`) ? loadState(repo, runName) : null;
-  const picked = runModeArg(() => pickRunMode(opt.mode?.[0], prev?.mode, cfg.defaults.mode));
+  const picked = pickRunMode(opt.mode?.[0], prev?.mode, cfg.defaults.mode);
   const asked = opt.design?.[0];
-  const depth = asked === undefined ? undefined : runModeArg(() => parseDepth(asked));
+  const depth = asked === undefined ? undefined : parseDepth(asked);
   // 加这项之前建的账本不问，也不拦
   const projectCommand = answersFor(cfg, { modeSource: picked?.source, command: opt["project-command"]?.[0], before: prev?.projectCommand, designOpen: prev === null && depth === undefined });
   // 哪儿都没定级别的，上一行已经报错退出了
@@ -128,7 +121,7 @@ export function cmdMode(args: Args): void {
   const [runName, value] = [need(pos[0], "run"), need(pos[1], "级别（plan / auto / bypass）")];
   const repo = repoRoot();
   const s = loadState(repo, runName);
-  const mode = runModeArg(() => parseRunMode(value));
+  const mode = parseRunMode(value);
   updateState(repo, runName, (now) => ({ ...now, mode }));
   const renamed = rename("tab", findHome(s.coordinator).tab, coordinatorTitle(runName, mode));
   process.stdout.write(JSON.stringify({ run: runName, from: s.mode ?? null, mode, landing: landingFor(mode, loadConfig(repo).defaults.landing), tabRenamed: renamed }) + "\n");
@@ -141,10 +134,10 @@ export function cmdPlan(args: Args): void {
   loadState(repo, runName);
   const dir = storeDir(repo, runName);
   const path = `${dir}/plan.toml`;
-  if (!existsSync(path)) throw new Exit(1, `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），再运行 orch plan ${runName}`);
+  if (!existsSync(path)) throw new Exit("NO_PLAN", `没有找到计划 ${path}：把任务写进这个文件（格式见 references/store.md），再运行 orch plan ${runName}`);
   const cfg = loadConfig(repo);
   const parsed = parsePlan(readFileSync(path, "utf8"), cfg.roles);
-  if ("problems" in parsed) throw new Exit(1, planProblems(path, parsed.problems, "改完再运行一次"));
+  if ("problems" in parsed) throw new Exit("BAD_PLAN", planProblems(path, parsed.problems, "改完再运行一次"));
   const plan = parsed.plan;
   const unitsPath = `${dir}/units.tsv`;
   const added = withLock(dir, () => {
@@ -152,7 +145,7 @@ export function cmdPlan(args: Args): void {
     const have = new Set(parseUnits(before).map((u) => u.id));
     // 不分大小写：macOS 上 Final 和 final 是同一个分支、同一个目录。早就登记了的不拦
     const taken = plan.tasks.filter((t) => [FINAL, finalDirTask(cfg, runName).toLowerCase()].includes(t.id.toLowerCase()) && (!have.has(t.id) || loadState(repo, runName).final));
-    if (taken.length > 0) throw new Exit(1, planProblems(path, taken.map((t) => `任务 ${t.id}：这个名字留给整体验证用（orch verify），换一个 id`), "改完再运行一次"));
+    if (taken.length > 0) throw new Exit("RESERVED_TASK_ID", planProblems(path, taken.map((t) => `任务 ${t.id}：这个名字留给整体验证用（orch verify），换一个 id`), "改完再运行一次"));
     const fresh = plan.tasks.filter((t) => !have.has(t.id));
     if (fresh.length > 0) replaceFile(unitsPath, (before === "" ? `${UNITS_HEADER}\n` : before.endsWith("\n") ? before : `${before}\n`) + `${fresh.map(unitsLine).join("\n")}\n`);
     return fresh;
@@ -241,7 +234,7 @@ export function cmdStage(args: Args): void {
   const [runName, task, stage] = [need(pos[0], "run"), need(pos[1], "task"), need(pos[2], "阶段（文字，或 done / failed）")];
   const s = loadState(repoRoot(), runName);
   const t = s.tasks[task];
-  if (!t?.tab) throw new Exit(1, `任务 ${task} 还没有 tab`);
+  if (!t?.tab) throw new Exit("NO_TAB", `任务 ${task} 还没有 tab`);
   const ok = showStage(s, task, stage);
   process.stdout.write(JSON.stringify({ tab: t.tab, name: tabTitle(task, t.title, stage), renamed: ok }) + "\n");
 }
@@ -252,7 +245,7 @@ export function cmdClean(args: Args): void {
   const repo = repoRoot();
   const s = loadState(repo, runName);
   const dry = bool.has("dry-run");
-  if (!dry && verifyingIn(s)) throw new Exit(1, `orch verify 还在跑（进程 ${verifyingIn(s)}），等它跑完再清理`);
+  if (!dry && verifyingIn(s)) throw new Exit("VERIFY_RUNNING", `orch verify 还在跑（进程 ${verifyingIn(s)}），等它跑完再清理`);
   const workers = Object.values(s.tasks).flatMap((t) => t.workers);
   if (!dry) workers.forEach((w) => { run(["hc", "kill", w.address]); run(["hc", "rm", w.address]); });
   const cfg = loadConfig(repo);
@@ -273,5 +266,5 @@ export function cmdClean(args: Args): void {
   });
   const dirty = perMachine.flatMap((x) => x.dirty);
   process.stdout.write(JSON.stringify({ dryRun: dry, terminals: workers.map((w) => w.address), removed: perMachine.flatMap((x) => x.removed), kept: dirty }, null, 2) + "\n");
-  if (dirty.length > 0) throw new Exit(1, "有未提交改动的 worktree 没删，见 kept；先问用户怎么处理");
+  if (dirty.length > 0) throw new Exit("UNCOMMITTED", "有未提交改动的 worktree 没删，见 kept；先问用户怎么处理");
 }

@@ -33,10 +33,13 @@ export const lastVerdict = (ledger: string, id: string): LedgerRow | undefined =
 
 /** 这个任务通过的那个提交，和评它的结果文件；counts 挑哪些结论算数，默认就看最近一条。协调者确认的，往前找评这个提交的那一份，并带上他的理由：两边不一致时以他的为准。 */
 export function lastReview(ledger: string, id: string, counts: (conclusion: string) => boolean = () => true): { readonly sha: string; readonly file?: string; readonly accepted?: string } | undefined {
-  const last = rowsOf(ledger, id).findLast((r) => counts(r.conclusion));
+  const rows = rowsOf(ledger, id);
+  const at = rows.findLastIndex((r) => counts(r.conclusion));
+  const last = rows[at];
   if (!last?.head_sha) return undefined;
   const sha = last.head_sha;
-  const file = rowsOf(ledger, id).findLast((r) => r.head_sha === sha && r.evidence.startsWith("results/"))?.evidence;
+  // 只往前找：后来又评过、没评成的那份不算。也不能要求那份自己算数：没验全、由协调者补验后确认的，结果文件是没算数的那份
+  const file = rows.slice(0, at + 1).findLast((r) => r.head_sha === sha && r.evidence.startsWith("results/"))?.evidence;
   return { sha, ...(file ? { file } : {}), ...(last.conclusion === "accepted" ? { accepted: last.evidence } : {}) };
 }
 

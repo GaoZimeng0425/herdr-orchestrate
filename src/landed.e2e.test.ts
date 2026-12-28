@@ -113,7 +113,7 @@ test("a check that hangs is stopped with everything it started", () => {
   finish("B");
   const r = verify();
   expect(r.code).toBe(1);
-  expect(r.err).toContain("跑了 1 分钟还没完");
+  expect(r.err).toContain("[VERIFY_TIMED_OUT] 跑了 1 分钟没跑完");
   const pid = `${rig.root}/repo-final-r/pid.txt`;
   expect(existsSync(pid)).toBe(true);
   expect(rig.sh(["kill", "-0", readFileSync(pid, "utf8").trim()]).code).not.toBe(0);

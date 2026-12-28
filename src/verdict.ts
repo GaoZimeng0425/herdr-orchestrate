@@ -83,7 +83,7 @@ export function judgeReview(result: Record<string, unknown>): Review | string {
 
   if (fix.length > 0) return { judgement: "fix", why: "有 blocker 或 major", ...lists };
   if (depth === "verifier-failed") return { judgement: "fix", why: "验证命令没过（verifier-failed），见结果文件的 evidence", ...lists };
-  if (depth === "verifier-blocked") return { judgement: "blocked", why: "验证被环境挡住（verifier-blocked），这个结论不算数。资源空出来后重评，不要记成通过", ...lists };
+  if (depth === "verifier-blocked") return { judgement: "blocked", why: "验证被环境挡住（verifier-blocked），这个结论不算数。资源空出来后重评，时限不够的先把 verify_minutes 调大，不要记成通过", ...lists };
   if (open.length > 0) return { judgement: "unverified", why: `没有 blocker 和 major，但有 ${open.length} 条验收点没验，不能记成通过。换个能验的办法把它们补验完，或者交给用户定`, ...lists };
   if (depth === "type-check-only") return { judgement: "confirm", why: "没有 blocker 和 major，但只做了类型检查（type-check-only）。没改行为的可以算通过；改了行为的不算，要重评到更深一档。改没改行为 orch 判不了，按 brief 定", ...lists };
   return { judgement: "pass", why: "没有 blocker 和 major", ...lists };

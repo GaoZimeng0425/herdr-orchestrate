@@ -1,6 +1,6 @@
 # 03: 同一个提交红了，可以整条反复重跑
 
-Status: needs-triage
+Status: done
 Blocked by: None
 
 - 现象：verify 必定失败时，同一个提交上连续运行 6 次 `orch check`，6 次都完整执行。

@@ -65,7 +65,7 @@ const designNote = (d: NonNullable<MessageParts["design"]>): string => [
 const checkNote = (c: NonNullable<MessageParts["check"]>): string => [
   "## 最后验证",
   `改动全部提交以后${c.own ? "，在你自己建的 worktree 里" : ""}运行：\n${c.command}`,
-  `它在你的目录里跑 \`${c.verify}\`，记下提交号、过没过和输出；过了，评审者就不用在同一个提交上再跑一遍。最多跑 ${c.minutes} 分钟，运行它的工具时限给够，不够就放后台跑。中途断了，再运行一次同一条命令：还在跑的它接着等，不会另跑一份。${c.own ? "没建 worktree、直接在仓库根目录里改的用不了它，照 VERIFY 自己跑。" : ""}`,
+  `它在你的目录里跑 \`${c.verify}\`，记下提交号、过没过和输出；过了，评审者就不用在同一个提交上再跑一遍；没过，报错的方括号里说是哪一种，后面写着怎么办，同一个提交上没过满 2 次就不再跑整条。最多跑 ${c.minutes} 分钟，运行它的工具时限给够，不够就放后台跑。中途断了，再运行一次同一条命令：还在跑的它接着等，不会另跑一份。${c.own ? "没建 worktree、直接在仓库根目录里改的用不了它，照 VERIFY 自己跑。" : ""}`,
 ].join("\n");
 
 const ranNote = (xs: readonly string[]): string => ["## 已经跑过的", "orch 在你要评的这个提交上跑的，是程序的记录，不是实现者的自述：", ...xs.map((x) => `- ${x}`)].join("\n");

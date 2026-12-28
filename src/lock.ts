@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { renameSync, writeFileSync } from "node:fs";
+import { Exit } from "./errors";
 
 // 账本目录的锁和整文件替换。协调者会并行跑几个 orch 命令：读、改、写不锁在一起，后写的会盖掉先写的。
 
@@ -17,7 +18,7 @@ export function withLock<T>(dir: string, body: () => T): T {
     try {
       db.exec("BEGIN EXCLUSIVE");
     } catch (e) {
-      throw new Error(`等了 ${WAIT_MS / 1000} 秒，账本还被另一个 orch 命令占着（${path}）：${e instanceof Error ? e.message : String(e)}。等它跑完再试`);
+      throw new Exit("LEDGER_LOCKED", `等了 ${WAIT_MS / 1000} 秒，账本还被另一个 orch 命令占着（${path}）：${e instanceof Error ? e.message : String(e)}。等它跑完再试`);
     }
     try { return body(); } finally { db.exec("ROLLBACK"); }
   } finally {

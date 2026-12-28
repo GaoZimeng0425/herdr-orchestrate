@@ -3,7 +3,8 @@ import type { Args } from "./args";
 import { reviewJob, startReview } from "./auto-review";
 import { runningCheck } from "./checks";
 import { closeFinished } from "./close";
-import { Exit, loadConfig, need, repoRoot, unitsText } from "./context";
+import { loadConfig, need, repoRoot, unitsText } from "./context";
+import { describeError, Exit } from "./errors";
 import { unitRow } from "./ledger";
 import { readiness, type TerminalInfo } from "./ready";
 import { resultName, writtenSince } from "./results";
@@ -142,7 +143,7 @@ function hcWait(seconds: number): string {
   try {
     return (JSON.parse(r.out) as HcWait).reason ?? "";
   } catch {
-    throw new Exit(1, `hc wait 出错（${r.code}）：${r.err || r.out}`);
+    throw new Exit("COMMAND_FAILED", `hc wait 出错（${r.code}）：${r.err || r.out}`);
   }
 }
 
@@ -186,7 +187,7 @@ function advance(repo: string, runName: string, fresh: readonly Seen[], began: n
       const r = startReview(s, job);
       return r.started ? { ...h, done: [...h.done, r.line] } : because(r.line);
     } catch (e) {
-      return because(e instanceof Error ? e.message : String(e));
+      return because(describeError(e));
     }
   }, sofar);
 }
@@ -194,10 +195,10 @@ function advance(repo: string, runName: string, fresh: readonly Seen[], began: n
 export function cmdWait(args: Args): void {
   const runName = need(args.pos[0], "run");
   const seconds = Number(args.opt.timeout?.[0] ?? DEFAULT_SECONDS);
-  if (!Number.isInteger(seconds) || seconds < 1) throw new Exit(64, `--timeout 要写秒数，现在是 ${args.opt.timeout?.[0]}`);
+  if (!Number.isInteger(seconds) || seconds < 1) throw new Exit("BAD_ARGS", `--timeout 要写秒数，现在是 ${args.opt.timeout?.[0]}`);
   const repo = repoRoot();
   const dir = storeDir(repo, runName);
-  if (!loadState(repo, runName).tracked) throw new Exit(1, `编排 ${runName} 的账本是升级前建的，orch 没记谁欠结果。照旧运行 hc wait --children any --timeout 590`);
+  if (!loadState(repo, runName).tracked) throw new Exit("OLD_LEDGER", `编排 ${runName} 的账本是升级前建的，orch 没记谁欠结果。照旧运行 hc wait --children any --timeout 590`);
   const start = Date.now();
   const deadline = start + seconds * 1000;
   const survey = () => {

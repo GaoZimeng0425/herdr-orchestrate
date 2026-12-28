@@ -1,3 +1,4 @@
+import { Exit } from "./errors";
 import { fill } from "./naming";
 import { RUN_MODES, type RunMode } from "./mode";
 
@@ -15,7 +16,7 @@ interface Dials {
 
 /** 命令行给的 effort 档位：不是五个之一就报错。 */
 export function parseEffort(value: string): Effort {
-  if (!EFFORTS.includes(value as Effort)) throw new Error(`effort 只能是 ${EFFORTS.join(" / ")}，现在是 ${JSON.stringify(value)}`);
+  if (!EFFORTS.includes(value as Effort)) throw new Exit("BAD_ARGS", `effort 只能是 ${EFFORTS.join(" / ")}，现在是 ${JSON.stringify(value)}`);
   return value as Effort;
 }
 
@@ -97,7 +98,7 @@ const DEFAULT_MACHINE_SHELL = "/bin/zsh";
 
 function asTable(value: unknown, where: string): Table {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`配置错误：[${where}] 必须是一个表`);
+    throw new Exit("BAD_CONFIG", `配置错误：[${where}] 必须是一个表`);
   }
   return value as Table;
 }
@@ -105,7 +106,7 @@ function asTable(value: unknown, where: string): Table {
 function checkKeys(table: Table, allowed: readonly string[], where: string): void {
   const unknown = Object.keys(table).filter((k) => !allowed.includes(k));
   if (unknown.length > 0) {
-    throw new Error(`配置错误：未知的键 ${unknown.map((k) => `${where}.${k}`).join(", ")}（允许：${allowed.join(", ")}）`);
+    throw new Exit("BAD_CONFIG", `配置错误：未知的键 ${unknown.map((k) => `${where}.${k}`).join(", ")}（允许：${allowed.join(", ")}）`);
   }
 }
 
@@ -118,33 +119,33 @@ function mergeSections(base: Table, over: Table): Table {
 
 function str(table: Table, key: string, where: string): string {
   const v = table[key];
-  if (typeof v !== "string" || v.length === 0) throw new Error(`配置错误：${where}.${key} 必须是非空字符串`);
+  if (typeof v !== "string" || v.length === 0) throw new Exit("BAD_CONFIG", `配置错误：${where}.${key} 必须是非空字符串`);
   return v;
 }
 
 function int(table: Table, key: string, where: string): number {
   const v = table[key];
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new Error(`配置错误：${where}.${key} 必须是正整数`);
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new Exit("BAD_CONFIG", `配置错误：${where}.${key} 必须是正整数`);
   return v;
 }
 
 function bool(table: Table, key: string, where: string): boolean {
   const v = table[key];
-  if (typeof v !== "boolean") throw new Error(`配置错误：${where}.${key} 只能是 true / false，现在是 ${JSON.stringify(v)}`);
+  if (typeof v !== "boolean") throw new Exit("BAD_CONFIG", `配置错误：${where}.${key} 只能是 true / false，现在是 ${JSON.stringify(v)}`);
   return v;
 }
 
 function strList(table: Table, key: string, where: string): readonly string[] {
   const v = table[key] ?? [];
   if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) {
-    throw new Error(`配置错误：${where}.${key} 必须是字符串列表`);
+    throw new Exit("BAD_CONFIG", `配置错误：${where}.${key} 必须是字符串列表`);
   }
   return v as string[];
 }
 
 function oneOf<T extends string>(table: Table, key: string, where: string, allowed: readonly T[]): T {
   const v = table[key];
-  if (!allowed.includes(v as T)) throw new Error(`配置错误：${where}.${key} 只能是 ${allowed.join(" / ")}，现在是 ${JSON.stringify(v)}`);
+  if (!allowed.includes(v as T)) throw new Exit("BAD_CONFIG", `配置错误：${where}.${key} 只能是 ${allowed.join(" / ")}，现在是 ${JSON.stringify(v)}`);
   return v as T;
 }
 
@@ -161,7 +162,7 @@ function mergeMessage(t: Table): string {
   try {
     fill(v, { task: "", run: "" });
   } catch (e) {
-    throw new Error(`配置错误：defaults.merge_message：${e instanceof Error ? e.message : String(e)}（只能用 {task} {run}）`);
+    throw new Exit("BAD_CONFIG", `配置错误：defaults.merge_message：${e instanceof Error ? e.message : String(e)}（只能用 {task} {run}）`);
   }
   return v;
 }
@@ -213,7 +214,7 @@ function parseMachine(t: Table, name: string, fallbackParallel: number): Machine
 function checkProjectLanding(project: Table): void {
   const { landing } = asTable(project.defaults ?? {}, "defaults");
   if (landing !== undefined && landing !== "stack") {
-    throw new Error('配置错误：项目 .orch.toml 的 defaults.landing 只能是 "stack"。「full」是评审通过后由协调者合并，只能由用户自己定：写进全局 roles.toml 的 [defaults]，或 auto 级别下用户授权后记进 standing.md');
+    throw new Exit("BAD_CONFIG", '配置错误：项目 .orch.toml 的 defaults.landing 只能是 "stack"。「full」是评审通过后由协调者合并，只能由用户自己定：写进全局 roles.toml 的 [defaults]，或 auto 级别下用户授权后记进 standing.md');
   }
 }
 
@@ -292,7 +293,7 @@ export function requireMachine(cfg: Config, name: string): Machine {
   const m = cfg.machines[name];
   if (!m) {
     const known = Object.keys(cfg.machines);
-    throw new Error(`未配置的机器 ${name}（已配置：${known.length > 0 ? known.join(", ") : "无，见 roles.toml 文件头的 [machines.<名>]"}）`);
+    throw new Exit("UNKNOWN_MACHINE", `未配置的机器 ${name}（已配置：${known.length > 0 ? known.join(", ") : "无，见 roles.toml 文件头的 [machines.<名>]"}）`);
   }
   return m;
 }
@@ -303,7 +304,7 @@ export function requireMachine(cfg: Config, name: string): Machine {
  */
 export function resolveRole(cfg: Config, name: string, dials: Dials = {}): Role & { readonly command: string } {
   const role = cfg.roles[name];
-  if (!role) throw new Error(`未知角色 ${name}（已配置：${Object.keys(cfg.roles).join(", ")}）`);
+  if (!role) throw new Exit("UNKNOWN_ROLE", `未知角色 ${name}（已配置：${Object.keys(cfg.roles).join(", ")}）`);
   const model = dials.model ?? role.model ?? cfg.defaults.model;
   const effort = dials.effort ?? role.effort ?? cfg.defaults.effort;
   return { ...role, model, effort, command: fill(role.command ?? cfg.defaults.command, { model: quoted(model), effort: quoted(effort) }) };
