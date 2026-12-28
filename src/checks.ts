@@ -1,5 +1,9 @@
+import { rmSync } from "node:fs";
 import { SKILL_DIR } from "./context";
-import type { Check, RunState, Worker } from "./state";
+import { endFile, endOf, stopTree, type End, type Ended } from "./limited";
+import { alive, stillRuns } from "./proc";
+import { diffSnapshots, type SnapshotDiff } from "./snapshot";
+import { loadState, updateState, withTask, type Check, type Checking, type RunState, type TaskState, type Worker } from "./state";
 import { run } from "./sys";
 
 // 任务自己的 verify 由 orch 跑、按提交记账：是程序跑的，不是实现者的自述，评审者就不用在同一个提交上再跑一遍。
@@ -39,4 +43,55 @@ export function ranLines(s: RunState, task: string, sha: string): readonly strin
     if (!ok) return `没过（跑了 ${red.length} 次）：${what}。输出在 ${logs(red)}`;
     return `过了，不用重跑：${what}。输出在 ${ok.log}${red.length > 0 ? `。过之前有 ${red.length} 次没过，输出在 ${logs(red)}：看红的是哪几条，按守则「红了的测试」判` : ""}`;
   });
+}
+
+/** 改这个任务在账本里的样子。 */
+export const updateTask = (repo: string, run: string, task: string, change: (t: TaskState) => TaskState): RunState =>
+  updateState(repo, run, (now) => (now.tasks[task] ? withTask(now, task, change(now.tasks[task])) : now));
+
+/** 这一遍了结了：有结果的记进账本。几个人一起等的，只记一次；返回记下的那条，没有就是不算数。 */
+function settle(repo: string, run: string, task: string, job: Checking, end: End | undefined): Check | undefined {
+  const mine = (c: { readonly log: string } | undefined) => c?.log === job.log;
+  const checks = updateTask(repo, run, task, ({ checking, ...t }) => ({
+    ...t,
+    ...(checking && !mine(checking) ? { checking } : {}),
+    ...(end && !t.checks?.some(mine) ? { checks: [...(t.checks ?? []), { sha: job.sha, cmd: job.cmd, log: job.log, passed: end === "passed" }] } : {}),
+  })).tasks[task]?.checks;
+  rmSync(endFile(job.log), { force: true });
+  return checks?.find(mine);
+}
+
+/** 跑完了（或者没跑完就没了）的一遍：记进账本。跑完时目录变了的不算数，返回变了什么。 */
+export function conclude(repo: string, run: string, task: string, job: Checking, ended: Ended | undefined): { readonly check?: Check; readonly moved?: SnapshotDiff } {
+  // 开始跑的时候目录是干净的，不干净的 orch check 当时就拦下了
+  const moved = ended && diffSnapshots({ head: job.sha, dirty: [] }, ended.after);
+  return { check: settle(repo, run, task, job, moved ? undefined : ended?.end), moved };
+}
+
+/**
+ * 这一遍还在跑。没记下启动时间的，是在用不了 ps 的沙箱里起的：只能看进程号在不在，
+ * 可能已经是别的程序了，所以过了时限就不算，也不能去停它。
+ */
+export const inProgress = (c: Checking): boolean => (c.started === "" ? alive(c.pid) && Date.now() < c.until : stillRuns(c));
+
+/** 停掉一遍还在跑的。认不准进程的不停，返回 false。 */
+export function stopCheck(c: Checking): boolean {
+  if (c.started === "") return false;
+  stopTree(c.pid);
+  return true;
+}
+
+/**
+ * 实现者的 orch check 还在跑就返回它。运行它的人可能早被杀了，命令还在目录里跑，评审要等它。
+ * 跑完了没人记的顺手记上，评审者就不用重跑；跑的已经不是目录里现在的提交，结果没用了，停掉（停不了的照样要等）。
+ */
+export function runningCheck(repo: string, runName: string, task: string): Checking | undefined {
+  const job = loadState(repo, runName).tasks[task]?.checking;
+  if (!job) return undefined;
+  // 先看进程再看结果：反过来的话，正好在中间跑完的会被当成没跑完
+  const runs = inProgress(job);
+  const ended = endOf(job.log);
+  if (runs && !ended && (run(["git", "-C", job.dir, "rev-parse", "HEAD"]).out === job.sha || !stopCheck(job))) return job;
+  conclude(repo, runName, task, job, ended);
+  return undefined;
 }

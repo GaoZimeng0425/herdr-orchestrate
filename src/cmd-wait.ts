@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { Args } from "./args";
 import { reviewJob, startReview } from "./auto-review";
+import { runningCheck } from "./checks";
 import { closeFinished } from "./close";
 import { Exit, loadConfig, need, repoRoot, unitsText } from "./context";
 import { unitRow } from "./ledger";
@@ -13,6 +14,8 @@ import { run } from "./sys";
 
 /** Bash 工具一次最多跑 600 秒，留出查状态的时间。 */
 const DEFAULT_SECONDS = 580;
+/** orch check 跑没跑完 hc 不会报，隔这么久自己看一眼。 */
+const CHECK_AGAIN_MS = 5000;
 /** hc 漏报一次也不至于一直等下去：最多隔这么久自己看一遍。 */
 const LAP_SECONDS = 60;
 /** 刚起、刚发的，hc 的状态可能还没跟上；还没送达的，可能另一个 orch spawn 正在等它就绪。 */
@@ -20,6 +23,10 @@ const SETTLE_MS = { sent: 15_000, unsent: 120_000 };
 /** 起一个评审最多要一分半，还要留出发任务的时间；这一次等得太久了就不起，下一次 orch wait 再起，免得做到一半被 Bash 工具的时限打断。 */
 const LAST_START_MS = 420_000;
 const CLOSED = ["verified", "landed", "failed", "abandoned"];
+/** 接下来可能要起评审的：评过、验过的，也可能又让它改了 */
+const CHANGING = ["running", "fixing", "review", "verified"];
+/** 不是在等谁交结果，是在等 orch check 跑完的那几条，记号这样开头 */
+const CHECK = "check:";
 
 /** news 要处理；asking 停下来问了、在等答复；busy 在干活 */
 interface Seen {
@@ -93,6 +100,41 @@ function scan(s: RunState, units: string, dir: string): readonly Seen[] {
     .flatMap(([id, t]) => latestOf(currentWorkers(t)).filter((w) => !w.closed).filter((w) => w.owes !== undefined || !CLOSED.includes(unitRow(units, id)?.state ?? "")).flatMap((w) => look(s.run, dir, id, w)));
 }
 
+/** 实现者说做完了、没有要问的，它报的是哪个提交；报失败、停下来问、还没写好的是空的。 */
+function doneAt(path: string): string | undefined {
+  try {
+    const r = JSON.parse(readFileSync(path, "utf8")) as { outcome?: unknown; head_sha?: unknown; questions?: unknown } | null;
+    return r?.outcome === "succeeded" && !(Array.isArray(r.questions) && r.questions.length > 0) && typeof r.head_sha === "string" ? r.head_sha.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 实现者的 orch check 还在目录里跑（运行它的命令超时被杀了）：这个任务算还在干，跑完再往下走。
+ * 现在起评审，两边会互相干扰。交了结果的先压着不报；报失败、停下来问的照常报，那些要马上处理。
+ */
+function withChecks(repo: string, runName: string, units: string, dir: string, seen: readonly Seen[]): readonly Seen[] {
+  return Object.entries(loadState(repo, runName).tasks).reduce((all: readonly Seen[], [task, t]) => {
+    const row = unitRow(units, task);
+    const w = t.workers.find((x) => x.address === row?.terminal);
+    if (!t.checking || !w || !CHANGING.includes(row?.state ?? "")) return all;
+    const mine = all.filter((x) => x.worker.address === w.address);
+    // 报过的不再压：照样列着，接着等就是
+    const result = mine.find((x) => x.key.startsWith("result:") && w.told !== x.key);
+    if (result) {
+      // 换了目录的，原来那个目录里的不碍事；报的不是它在跑的提交，也不用等
+      const sha = doneAt(`${dir}/results/${resultName(task, w.role, w.attempt)}`);
+      if (!sha || !t.checking.sha.startsWith(sha)) return all;
+    } else if (w.mode !== "branch" || mine.some((x) => x.kind !== "news") || w.recorded?.blocked || w.recorded?.failed) return all; // 还在干活的它自己会等；评审不进它目录的不用等
+    const check = runningCheck(repo, runName, task);
+    if (!check) return all;
+    const line = `${task} 的 orch check（${result ? "实现者交了结果，在等它跑完，" : ""}输出在 ${check.log}）`;
+    // told 不带：那是为别的事叫醒过的记号，不能因为这里在等就清掉
+    return [...all.filter((x) => x !== result), { kind: "busy", task, worker: { ...w, told: undefined }, line, key: result ? "" : `${CHECK}${check.log}`, recheck: CHECK_AGAIN_MS }];
+  }, seen);
+}
+
 interface HcWait { readonly reason?: string }
 
 function hcWait(seconds: number): string {
@@ -158,11 +200,20 @@ export function cmdWait(args: Args): void {
   if (!loadState(repo, runName).tracked) throw new Exit(1, `编排 ${runName} 的账本是升级前建的，orch 没记谁欠结果。照旧运行 hc wait --children any --timeout 590`);
   const start = Date.now();
   const deadline = start + seconds * 1000;
-  const survey = () => scan(loadState(repo, runName), unitsText(repo, runName), dir);
+  const survey = () => {
+    const units = unitsText(repo, runName);
+    return withChecks(repo, runName, units, dir, scan(loadState(repo, runName), units, dir));
+  };
   const freshOf = (xs: readonly Seen[]) => xs.filter((x) => x.kind === "news" && x.worker.told !== x.key);
   let handled: Handled = { done: [], why: new Map(), later: new Set() };
+  let checking: readonly Seen[] = [];
+  let ended: readonly Seen[] = [];
   for (let why = ""; ; ) {
     const seen = survey();
+    // 等着的 orch check 了结了：没有新结果会替它叫醒协调者，要单独说一声
+    const tasks = loadState(repo, runName).tasks;
+    ended = [...ended, ...checking.filter((x) => tasks[x.task]?.checking === undefined)];
+    checking = seen.filter((x) => x.key.startsWith(CHECK));
     const before = handled.done.length;
     handled = advance(repo, runName, freshOf(seen), start, handled);
     const started = handled.done.slice(before);
@@ -176,9 +227,9 @@ export function cmdWait(args: Args): void {
     // 又在干活了：之前说的那件事过去了，再出就是新的一次
     const over = seen.filter((x) => x.kind === "busy" && x.worker.told !== undefined && !x.worker.told.startsWith("result:"));
     if (over.length > 0) tellAll(repo, runName, over, () => undefined);
-    if (fresh.length > 0 || why === "message" || left <= 0 || !(busy || seen.some(mayResume))) {
+    if (fresh.length > 0 || ended.length > 0 || why === "message" || left <= 0 || !(busy || seen.some(mayResume))) {
       if (fresh.length > 0) tellAll(repo, runName, fresh.filter((x) => !handled.later.has(idOf(x))), (x) => x.key);
-      process.stdout.write(report(seen, fresh, why === "message", busy, handled));
+      process.stdout.write(report(seen, fresh, why === "message", busy, handled, ended));
       return;
     }
     // 上次看还在收尾的，这会儿多半停下了
@@ -191,7 +242,7 @@ export function cmdWait(args: Args): void {
   }
 }
 
-function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean, busy: boolean, handled: Handled): string {
+function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean, busy: boolean, handled: Handled, ended: readonly Seen[]): string {
   const told = (x: Seen): string => {
     if (handled.later.has(idOf(x))) return `${x.task} 的 ${x.worker.role}（${x.worker.address}）做完了，这次来不及起评审：再运行一次 orch wait，它会接着起`;
     const why = handled.why.get(idOf(x));
@@ -201,11 +252,12 @@ function report(seen: readonly Seen[], fresh: readonly Seen[], message: boolean,
   const inline = (title: string, xs: readonly Seen[]) => (xs.length > 0 ? [`${title}：${xs.map((x) => x.line).join("、")}`] : []);
   return [
     ...part("要处理", fresh),
+    ...ended.map((x) => `${x.task} 的 orch check 已经结束（输出在 ${x.key.slice(CHECK.length)}）：在等它才能起的评审，现在可以起了`),
     ...(message ? ["有发给你的消息：结束这次调用就会收到"] : []),
     ...part("之前说过、还没处理", seen.filter((x) => x.kind === "news" && !fresh.includes(x))),
     ...inline("等你答复", seen.filter((x) => x.kind === "asking")),
     ...inline("还在干", seen.filter((x) => x.kind === "busy")),
     ...(!busy && seen.some(mayResume) ? ["停着的如果是在等用量恢复，就再运行一次 orch wait 接着等；不是的，现在处理"] : []),
-    ...(!busy ? ["没有在干活的 worker：处理完上面的，再用 orch ready 看哪些等你动手、能起哪些"] : fresh.length === 0 && !message ? ["到点了，没有新情况。比 brief 的 TIMEBOX 久的，hc read 看一眼；没事就再等"] : []),
+    ...(!busy ? ["没有在干活的 worker：处理完上面的，再用 orch ready 看哪些等你动手、能起哪些"] : fresh.length === 0 && ended.length === 0 && !message ? ["到点了，没有新情况。比 brief 的 TIMEBOX 久的，hc read 看一眼；没事就再等"] : []),
   ].join("\n") + "\n";
 }

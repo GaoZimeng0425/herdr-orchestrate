@@ -1,6 +1,6 @@
 # 06: `orch check` 还在跑，评审就在同一个目录里起来了
 
-Status: needs-triage
+Status: done
 Blocked by: None
 
 - 现象：`orch check` 被杀以后，worker 不等结果就交了，`orch wait` 会在同一个目录里起评审，而 verify 还在跑。两边的命令会互相干扰，verify 放的临时文件也可能让评审的结论作废。

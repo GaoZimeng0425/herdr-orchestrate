@@ -80,6 +80,8 @@ export interface Check {
 /** 正在跑的 orch check：跑命令的那个进程，和它跑的是什么。运行 orch check 的人先被杀了，命令还会接着跑完，再来的照这个接着等。 */
 export interface Checking extends Proc, Omit<Check, "passed"> {
   readonly dir: string;
+  /** 再怎么也该停了的时刻。认不准进程的时候（started 是空的）靠它不死等 */
+  readonly until: number;
 }
 
 export type Decision = { readonly file: string } | { readonly text: string };

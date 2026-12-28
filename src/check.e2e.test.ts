@@ -14,9 +14,9 @@ beforeEach(() => {
 });
 afterEach(() => rig.dispose());
 
-function setup(verify: string, mode = "auto"): void {
+function setup(verify: string, mode = "auto", more = ""): void {
   expect(rig.orch("init", "r", "--mode", mode, "--design", "light").code).toBe(0);
-  rig.put(".orch/r/plan.toml", `goal = "g"\n[[tasks]]\nid = "A"\ntitle = "登录"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = ${JSON.stringify(verify)}\n`);
+  rig.put(".orch/r/plan.toml", `goal = "g"\n[[tasks]]\nid = "A"\ntitle = "登录"\nrole = "implementer"\ndeps = []\nfiles = ["src/"]\nverify = ${JSON.stringify(verify)}\n${more}`);
   rig.put(BRIEF, "GOAL x\nACCEPTANCE\n- 按钮变灰\n");
   expect(rig.plan().code).toBe(0);
   expect(rig.orch("spawn", "r", "A", "implementer", "--brief", BRIEF, "--title", "登录").err).toBe("");
@@ -182,9 +182,9 @@ test("a fix is checked the same way", () => {
 const slow = () => `echo $$ >> '${rig.root}/count'; touch tmp.txt; while [ -d '${rig.root}' ] && [ ! -e '${rig.root}/go' ]; do sleep 0.1; done; rm tmp.txt; echo 全绿`;
 const letGo = () => rig.sh(["touch", `${rig.root}/go`]);
 /** 放在后台跑的 orch check */
-function start() {
-  const p = Bun.spawn([rig.orchPath, "check", "r", "A", "--repo", rig.repo], { cwd: dir(), env: { ...rig.env, ORCH_WORKER: "1" }, stdout: "pipe", stderr: "pipe" });
-  return { kill: async () => { p.kill(9); await p.exited; }, end: async () => ({ code: await p.exited, out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text() }) };
+function start(env: Record<string, string> = {}) {
+  const p = Bun.spawn([rig.orchPath, "check", "r", "A", "--repo", rig.repo], { cwd: dir(), env: { ...rig.env, ORCH_WORKER: "1", ...env }, stdout: "pipe", stderr: "pipe" });
+  return { signal: (x: NodeJS.Signals) => p.kill(x), kill: async () => { p.kill(9); await p.exited; }, end: async () => ({ code: await p.exited, out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text() }) };
 }
 async function until(ok: () => boolean): Promise<void> {
   for (let i = 0; !ok(); i++) {
@@ -305,4 +305,204 @@ test("one that ran on files changed in the meantime does not count, even when th
   expect(r.err).toContain("a.txt");
   expect(recorded()).toEqual([]);
   expect(check().err).toContain("没过");
+});
+
+/** hc wait 等一秒就到点，别的照旧 */
+const canWait = () => rig.stub("hc", `if [ "$1" = wait ]; then sleep 1; echo '{"reason":"timeout"}'; exit 124; fi\n${rig.liveHc()}`);
+const handIn = (sha: string, more: Record<string, unknown> = {}) => rig.put(".orch/r/results/A-implementer-1.json", JSON.stringify({ task: "A", role: "implementer", outcome: "succeeded", head_sha: sha, ...more }));
+const reviewers = () => rig.hcCalls().split("\n").filter((l) => l.startsWith("run") && l.includes("orch.role=reviewer")).length;
+/** 放在后台跑的 orch wait */
+function waiting(seconds: number) {
+  const p = Bun.spawn([rig.orchPath, "wait", "r", "--timeout", String(seconds)], { cwd: rig.repo, env: rig.env, stdout: "pipe", stderr: "pipe" });
+  return { end: async () => ({ code: await p.exited, out: await new Response(p.stdout).text() }) };
+}
+
+test("the review waits for a check that is still running, and gets its result", async () => {
+  setup(slow());
+  const sha = commit();
+  canWait();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  handIn(sha);
+  const w = waiting(12);
+  await Bun.sleep(4000);
+  expect(reviewers()).toBe(0);
+  letGo();
+  expect((await w.end()).out).toContain("自动起了评审");
+  expect(reviewers()).toBe(1);
+  expect(rig.hcCalls()).toContain("过了，不用重跑");
+  expect(count()).toBe("1");
+});
+
+test("a worker that stopped to ask is heard at once, whatever is still running", async () => {
+  setup(slow());
+  const sha = commit();
+  canWait();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  handIn(sha, { outcome: "blocked", questions: ["用哪个库"] });
+  expect((await waiting(12).end()).out).toMatch(/要处理：\n.*A 的 implementer.*交了结果/);
+});
+
+test("a check on a commit that is no longer there is stopped before the review", async () => {
+  setup(`echo $$ >> '${rig.root}/count'; while [ -d '${rig.root}' ] && [ ! -e '${rig.root}/go' ]; do sleep 0.1; done`);
+  commit();
+  canWait();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  const pid = rig.sh(["cat", `${rig.root}/count`]).out.trim();
+  handIn(commit());
+  expect((await waiting(8).end()).out).toContain("自动起了评审");
+  expect(rig.sh(["kill", "-0", pid]).code).not.toBe(0);
+  expect(rig.hcCalls()).not.toContain(RAN);
+});
+
+test("a review started by hand is held back while the check runs", async () => {
+  setup(slow(), "plan");
+  const sha = commit();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  handIn(sha);
+  canWait();
+  // 结果读过了，照拒绝时说的去等：真的等到它跑完，再起就行了
+  expect(rig.orch("result", "r", "A", "implementer").code).toBe(0);
+  const held = reviewByHand(sha);
+  expect(held.code).toBe(1);
+  expect(held.err).toContain("orch check 还在");
+  expect(rig.orch("wait", "r", "--timeout", "3").out).toMatch(/还在干：.*orch check/);
+  const w = waiting(12);
+  letGo();
+  expect((await w.end()).out).toContain("没有在干活的");
+  expect(reviewByHand(sha).err).toBe("");
+  expect(rig.hcCalls()).toContain("过了，不用重跑");
+});
+
+test("a question left in a finished result is heard at once too", async () => {
+  setup(slow());
+  const sha = commit();
+  canWait();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  handIn(sha, { questions: ["缓存留多久"] });
+  expect((await waiting(12).end()).out).toMatch(/要处理：\n.*A 的 implementer.*交了结果/);
+});
+
+test("a worker that is gone is reported once, then its check is waited for", async () => {
+  setup(slow());
+  commit();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  rig.stub("hc", `if [ "$1" = wait ]; then sleep 1; echo '{"reason":"timeout"}'; exit 124; fi\nif [ "$1" = get ]; then echo '{"state":"finished","turn":1,"exit_code":1}'; exit 0; fi\n${rig.liveHc()}`);
+  expect(rig.orch("wait", "r", "--timeout", "3").out).toContain("退出了，没交结果");
+  const again = rig.orch("wait", "r", "--timeout", "3").out;
+  expect(again).toMatch(/还在干：.*orch check/);
+  expect(again).not.toContain("要处理：");
+});
+
+test("a check started where ps cannot be used is waited for all the same", async () => {
+  setup(slow());
+  const sha = commit();
+  canWait();
+  const first = start(noPs());
+  await until(() => count() === "1");
+  await first.kill();
+  handIn(sha);
+  const w = waiting(12);
+  await Bun.sleep(4000);
+  expect(reviewers()).toBe(0);
+  letGo();
+  expect((await w.end()).out).toContain("自动起了评审");
+  expect(rig.hcCalls()).toContain("过了，不用重跑");
+});
+
+test("a check in a worktree the worker has left does not hold up the review", async () => {
+  rig.put(".orch.toml", OWN);
+  setup(slow());
+  rig.sh(["git", "worktree", "add", "-q", "-b", "old", dir()]);
+  commit();
+  canWait();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  rig.sh(["git", "worktree", "add", "-q", "-b", "mine", dir2()]);
+  rig.sh(["sh", "-c", "echo y > b.txt && git add b.txt && git commit -q -m w"], dir2());
+  handIn(rig.sh(["git", "rev-parse", "HEAD"], dir2()).out.trim(), { branch: "mine" });
+  expect((await waiting(8).end()).out).toContain("自动起了评审");
+});
+
+const noPs = (): Record<string, string> => {
+  rig.sh(["sh", "-c", `mkdir '${rig.root}/nops' && printf '#!/bin/sh\\nexit 1\\n' > '${rig.root}/nops/ps' && chmod +x '${rig.root}/nops/ps'`]);
+  return { PATH: `${rig.root}/nops:${rig.env.PATH}` };
+};
+const reviewByHand = (sha: string) => rig.orch("spawn", "r", "A", "reviewer", "--sha", sha, "--task-brief", BRIEF, "--brief", BRIEF);
+
+test.each(["review", "verified"])("a task changed again after it was reviewed is waited for too (%s)", async (state) => {
+  setup(slow(), "plan");
+  const sha = commit();
+  canWait();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  handIn(sha);
+  expect(rig.orch("result", "r", "A", "implementer").code).toBe(0);
+  rig.put(".orch/r/units.tsv", rig.store("units.tsv").replace("\trunning\t", `\t${state}\t`));
+  expect(rig.unit("A")?.state).toBe(state);
+  expect(rig.orch("wait", "r", "--timeout", "3").out).toMatch(/还在干：.*orch check/);
+});
+
+test("the end of a check that was waited for is told, even while others are working", async () => {
+  setup(slow(), "plan", '[[tasks]]\nid = "B"\ntitle = "x"\nrole = "implementer"\ndeps = []\nfiles = ["b/"]\nverify = "true"\n');
+  const sha = commit();
+  canWait();
+  const first = start();
+  await until(() => count() === "1");
+  await first.kill();
+  handIn(sha);
+  expect(rig.orch("result", "r", "A", "implementer").code).toBe(0);
+  expect(rig.orch("spawn", "r", "B", "implementer", "--brief", BRIEF, "--title", "x").err).toBe("");
+  const w = waiting(14);
+  await Bun.sleep(2000);
+  letGo();
+  const { out } = await w.end();
+  expect(out).toMatch(/A 的 orch check 已经结束/);
+  expect(out).toMatch(/还在干：B/);
+});
+
+test("a check whose process cannot be told apart is never killed, and only waited for until its time is up", async () => {
+  setup("true", "plan");
+  const sha = commit();
+  const other = Bun.spawn(["sleep", "60"]);
+  const checking = { pid: other.pid, started: "", sha: "0".repeat(40), cmd: "true", dir: dir(), log: `${rig.repo}/.orch/r/results/A-check-1.log`, until: Date.now() + 4000 };
+  rig.editRun((s) => {
+    const tasks = s.tasks as Record<string, object>;
+    return { ...s, tasks: { ...tasks, A: { ...tasks.A, checking } } };
+  });
+  handIn(sha);
+  expect(reviewByHand(sha).err).toContain("orch check 还在");
+  await Bun.sleep(4000);
+  expect(reviewByHand(sha).err).toBe("");
+  expect(other.exitCode).toBeNull();
+  other.kill();
+});
+
+test("a check whose result somebody else has just recorded does not wait on, even without ps", async () => {
+  setup(slow(), "plan");
+  const sha = commit();
+  const live = start(noPs());
+  await until(() => count() === "1");
+  handIn(sha);
+  live.signal("SIGSTOP");
+  letGo();
+  await until(() => rig.store("results/A-check-1.log.end") !== "");
+  expect(reviewByHand(sha).err).toBe("");
+  live.signal("SIGCONT");
+  const r = await Promise.race([live.end(), Bun.sleep(10_000)]);
+  await live.kill();
+  expect(r).toMatchObject({ code: 0 });
 });

@@ -31,7 +31,7 @@ SKILLS、结果文件位置、协调者地址、standing.md 全文、技术方�
 
 ## 评审 brief
 
-reviewer 由 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>` 起在实现者的目录里：代码就是被评审的提交，依赖和编译缓存都在。所以 `--sha` 要是那个目录最新的提交，里面不能有没提交的改动，不然 `orch spawn` 会拒绝；评审期间也不能让实现者动手，`orch tell` 会拦。
+reviewer 由 `orch spawn <run> <task> reviewer --sha <head_sha> --task-brief <任务 brief> --brief <评审 brief>` 起在实现者的目录里：代码就是被评审的提交，依赖和编译缓存都在。所以 `--sha` 要是那个目录最新的提交，里面不能有没提交的改动，`orch check` 也不能还在里面跑（跑的是旧提交的会先停掉），不然 `orch spawn` 会拒绝，运行 `orch wait` 等它跑完；评审期间也不能让实现者动手，`orch tell` 会拦。
 
 `--task-brief` 是起实现者用的那份 brief。orch 从它的 ACCEPTANCE 栏切出验收点，按编号附给 reviewer 逐条交代；评审 brief 里不用重抄。切不出验收点就起不了评审。
 

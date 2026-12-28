@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { runningCheck } from "./checks";
 import { Exit, fullShaAt } from "./context";
 import { hasExited, isWorking } from "./gone";
 import { unitRow } from "./ledger";
@@ -22,6 +23,9 @@ export function sharedDir(place: Place, s: RunState, units: string, task: string
   if (whole) return dir;
   // 刚提交过、还在接着改的，这一刻看着是干净的，评到一半代码就变了
   if (owner && !handedIn(s, task, owner) && isWorking(owner.address)) throw new Exit(1, `评审用的是实现者的目录 ${dir}，${owner.address}（${owner.role}）还在里面干活，没交结果。等 orch wait ${s.run} 说它交了再起；不等它了，先 hc kill ${owner.address}`);
+  // 它的测试还在里面跑，两边会互相干扰；放的临时文件也会被当成没提交的改动
+  const check = runningCheck(s.repo, s.run, task);
+  if (check) throw new Exit(1, `评审用的是实现者的目录 ${dir}，它的 orch check 还在里面跑（输出在 ${check.log}），到了 verify_minutes 会自己停。运行 orch wait ${s.run} 等它跑完再起，评审者还能直接用它的结果`);
   const dirty = runAt(place, ["git", "-C", dir, "status", "--porcelain"]).out;
   if (dirty) throw new Exit(1, `评审用的是实现者的目录 ${dir}，里面有没提交的改动，评的就不是 ${sha.slice(0, 12)} 了。先让它提交或清掉：\n${dirty}`);
   return dir;

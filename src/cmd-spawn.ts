@@ -114,8 +114,8 @@ function deliver(p: ReturnType<typeof prepare>, w: Worker): void {
     acceptance: w.acceptance,
     range: w.sha && w.base ? { base: w.base, sha: w.sha, apart: w.apart, start } : undefined,
     check: lastCheck(s, task, w, minutes),
-    // 输出在协调者这台，别的机器上读不到：那边照旧自己跑
-    ran: w.sha && !w.machine ? ranLines(s, task, w.sha) : undefined,
+    // 输出在协调者这台，别的机器上读不到：那边照旧自己跑。重新读账本：起它之前可能刚记上一条（见 runningCheck）
+    ran: w.sha && !w.machine ? ranLines(loadState(s.repo, s.run), task, w.sha) : undefined,
     decisions: w.acceptance ? (s.tasks[task]?.decisions ?? []).map((d) => ("file" in d ? whereIs(d.file, via) : d.text)) : undefined,
     quiet: w.quiet,
     reportPath: `${storeDir(s.repo, s.run)}/results/${resultName(task, w.role, w.attempt)}`,
