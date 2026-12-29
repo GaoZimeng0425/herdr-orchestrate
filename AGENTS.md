@@ -43,7 +43,7 @@
 
 **用项目里的这一份**：家目录里可能有同名的旧版，Skill 工具会先命中它。加载后看 Base directory，不在本仓库里的，改读 `.agents/skills/<名>/SKILL.md`，照它做。
 
-主流程：`/grill-with-docs` 把想法问透 → `/to-spec` 写规格 → 一个会话做不完的，`/to-tickets` 拆开 → `/implement`（里面用 `/tdd`，做完用 `/code-review`）。查 bug 从 `/diagnosing-bugs` 开始；拿不准用哪个，`/ask-matt`。
+主流程：`/grill-with-docs` 把想法问透 → `/to-spec` 写规格 → 一个会话做不完的，`/to-tickets` 拆开 → 逐张 `/implement`，或整份交给 `/implement-spec` 并行做（里面用 `/tdd`，做完用 `/code-review`）→ 同一会话里 `/retro` 收尾。查 bug 从 `/diagnosing-bugs` 开始；大到路还看不清的，先 `/wayfinder`；拿不准用哪个，`/ask-matt`。
 
 ### Issue tracker
 
